@@ -303,7 +303,8 @@ import XMRadioCore
                 isBuffering = snapshot["buffering"] as? Bool ?? false
                 renderedBuffers = snapshot["renderedBuffers"] as? Int ?? 0
                 let failure = snapshot["error"] as? String ?? ""
-                if !failure.isEmpty { playbackError = failure }
+                if !failure.isEmpty && userWantsPlayback { playbackError = failure }
+                else if failure.isEmpty && isPlaying { playbackError = nil }
             }
             #endif
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
@@ -577,7 +578,8 @@ import XMRadioCore
             guard let channel = currentChannel else { return }
             userWantsPlayback = true
             #if os(Android)
-            if nativeSnapshot()?["state"] as? Int == 1 {
+            let state = nativeSnapshot()?["state"] as? Int ?? 1
+            if state == 1 || state == 4 || Date().timeIntervalSince(lastRefresh) >= 480 {
                 play(channel, showPlayer: false)
                 return
             }
@@ -622,13 +624,15 @@ import XMRadioCore
                 let output = snapshot?["renderedBuffers"] as? Int ?? 0
                 let playing = snapshot?["playing"] as? Bool ?? false
                 let buffering = snapshot?["buffering"] as? Bool ?? false
+                let playerState = snapshot?["state"] as? Int ?? 1
                 let failure = snapshot?["error"] as? String ?? ""
                 isPlaying = playing; isBuffering = buffering
                 if output != lastOutput && playing {
                     lastProgress = Date(); recoveryAttempts = 0
                 }
                 lastOutput = output
-                let stalled = buffering && Date().timeIntervalSince(lastProgress) > 30
+                let stalled = (buffering && Date().timeIntervalSince(lastProgress) > 30)
+                    || (!playing && !buffering && (playerState == 1 || playerState == 4) && Date().timeIntervalSince(lastProgress) > 5)
                 if needsRecovery || !failure.isEmpty || stalled {
                     if Date() >= nextRetry {
                         recoveryAttempts += 1

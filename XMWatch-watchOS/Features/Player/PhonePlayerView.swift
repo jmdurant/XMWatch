@@ -25,6 +25,7 @@ struct PhonePlayerView: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle(page == 0 ? "" : "Details")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { page = phoneIsPlaying ? 0 : 1 }
         .task { connectivity.refresh() }
         .onChange(of: phoneIsPlaying) { _, playing in page = playing ? 0 : 1 }
     }
@@ -44,6 +45,7 @@ struct PhonePlayerView: View {
                     }
                     Text(channel + (state.channelNumber.map { " · Ch. \($0)" } ?? ""))
                         .font(.caption2).foregroundStyle(.secondary)
+                    XMWatchArtwork(address: state.artworkURL)
                     TimelineView(.periodic(from: .now, by: 30)) { _ in
                         Text("Updated \(state.updatedAt, style: .relative) ago")
                             .font(.caption2).foregroundStyle(.secondary)

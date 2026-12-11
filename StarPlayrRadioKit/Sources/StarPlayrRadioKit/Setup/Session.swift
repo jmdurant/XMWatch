@@ -54,6 +54,7 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
     urlReq.timeoutInterval = TimeInterval(60)
     
     let task = URLSession.shared.dataTask(with: urlReq ) { ( data, resp, error ) in
+        defer { semaphore.signal() }
     
         if let r = resp as? HTTPURLResponse, let d = data {
             if r.statusCode == 200 {
@@ -68,7 +69,7 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
                             return(cookies)
                     	}
                         
-                        return [HTTPCookie()]
+                        return []
                     }
                     
                     if updateToken {
@@ -78,13 +79,13 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
                             //This token changes on every pull and expires in about 480 seconds or less
                             if cookie.name == "SXMAKTOKEN" {
                                 let t = cookie.value as String
-                                if t.count > 44 {
+                                if t.count >= 46 {
                                     let startIndex = t.index(t.startIndex, offsetBy: 3)
                                     let endIndex = t.index(t.startIndex, offsetBy: 45)
                                     
                                     userX.token = String(t[startIndex...endIndex])
                                     
-                                    UserDefaults.standard.set(userX.token, forKey: "token")
+                                    RadioKeychain.setString(userX.token, forKey: "token")
                                     
                                     break
                                 }
@@ -105,9 +106,9 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
                         }
                         
                         if let customAudioInfos = x?.value( forKeyPath: "moduleResponse.liveChannelData.customAudioInfos" ) as? NSArray,
-                           let c = customAudioInfos[0] as? NSDictionary,
+                           let c = customAudioInfos.firstObject as? NSDictionary,
                            let chunk = c.value( forKeyPath: "chunks.chunks") as? NSArray,
-                           let d = chunk[0] as? NSDictionary,
+                           let d = chunk.firstObject as? NSDictionary,
                            let key = d.value( forKeyPath: "key") as? String,
                            let keyurl = d.value( forKeyPath: "keyUrl") as? String,
                            let consumer = x?.value( forKeyPath: "moduleResponse.liveChannelData.hlsConsumptionInfo" ) as? String {
@@ -116,9 +117,9 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
                             userX.keyurl = keyurl
                             userX.consumer = consumer
                         
-                            UserDefaults.standard.set(userX.key, forKey: "key")
-                            UserDefaults.standard.set(userX.keyurl, forKey: "keyurl")
-                            UserDefaults.standard.set(userX.consumer, forKey: "consumer")
+                            RadioKeychain.setString(userX.key, forKey: "key")
+                            RadioKeychain.setString(userX.keyurl, forKey: "keyurl")
+                            RadioKeychain.setString(userX.consumer, forKey: "consumer")
                         }
                     }
                 } catch {
@@ -126,9 +127,6 @@ public func Session(channelid: String, updateToken: Bool, updateUser: Bool) -> S
                 }
             }
         }
-        
-        //MARK - for Sync
-        semaphore.signal()
     }
     
     task.resume()

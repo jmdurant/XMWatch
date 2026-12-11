@@ -265,3 +265,19 @@ private final class RadioCookieProtocol: URLProtocol, @unchecked Sendable {
         #expect(RadioAPI.channelArtworkURL(invalid) == nil)
     }
 }
+
+@Test func cookieSnapshotPreservesSecureFlagAndRejectsInvalidNames() throws {
+    let saved = [
+        RadioSavedCookie(name: "SEC", value: "1", domain: "PLAYER.SIRIUSXM.COM", path: "/", secure: true, expiry: nil),
+        RadioSavedCookie(name: "PLAIN", value: "2", domain: "player.siriusxm.com", path: "/", secure: false, expiry: nil)
+    ]
+    let jar = try RadioCookieJar(snapshot: saved, region: .us)
+    let roundTrip = jar.snapshot()
+    #expect(roundTrip.first(where: { $0.name == "SEC" })?.secure == true)
+    #expect(roundTrip.first(where: { $0.name == "PLAIN" })?.secure == false)
+    #expect(throws: RadioAPIError.malformedResponse) {
+        _ = try RadioCookieJar(snapshot: [
+            RadioSavedCookie(name: "BAD=NAME", value: "1", domain: "player.siriusxm.com", path: "/", secure: true, expiry: nil)
+        ], region: .us)
+    }
+}

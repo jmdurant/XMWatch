@@ -83,12 +83,12 @@ private struct XMPlaybackAccessory: View {
             Button {
                 radioService.togglePlayback()
             } label: {
-                Image(systemName: radioService.isPaused ? "play.fill" : "pause.fill")
+                Image(systemName: !radioService.userWantsPlayback ? "play.fill" : "pause.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(radioService.isPaused ? "Play" : "Pause")
+            .accessibilityLabel(!radioService.userWantsPlayback ? "Play" : "Pause")
         }
         .padding(.horizontal, placement == .inline ? 8 : 12)
         .padding(.vertical, placement == .inline ? 3 : 6)

@@ -356,7 +356,8 @@ object MetaGlassesController {
             text(model.optString("title", "Now playing").take(120))
             model.optString("subtitle").takeIf { it.isNotBlank() }?.let { text(it.take(120)) }
             model.optString("detail").takeIf { it.isNotBlank() }?.let { text(it.take(180)) }
-            text("${time(model.optLong("positionMS"))} / ${time(model.optLong("durationMS"))}")
+            val durationMS = model.optLong("durationMS")
+            if (durationMS > 0L) text("${time(model.optLong("positionMS"))} / ${time(durationMS)}")
             text(if (model.optBoolean("buffering")) "Buffering…" else model.optString("status", if (model.optBoolean("playing")) "Playing" else "Paused"))
             if (model.optBoolean("canPlayPause")) button(
                 if (model.optBoolean("playing")) "Pause" else "Play",

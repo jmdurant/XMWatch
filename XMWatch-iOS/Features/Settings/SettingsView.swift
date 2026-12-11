@@ -4,7 +4,7 @@ import StarPlayrRadioKit
 struct SettingsView: View {
     @Environment(XMRadioService.self) private var radioService
 
-    @State private var selectedRegion = appRegion
+    @State private var selectedRegion = UserDefaults.standard.string(forKey: "xm_region") ?? appRegion
     @State private var resumeLastChannel = UserDefaults.standard.bool(forKey: "xm_resume_last_channel")
     @State private var debugMode = UserDefaults.standard.bool(forKey: "xm_debug_mode")
     @AppStorage("xm_appearance") private var appearance = "system"
@@ -40,6 +40,7 @@ struct SettingsView: View {
                     Text("Canada").tag("CA")
                 }
                 .onChange(of: selectedRegion) { _, newValue in
+                    UserDefaults.standard.set(newValue, forKey: "xm_region")
                     Task {
                         await radioService.configure(region: newValue)
                     }
@@ -63,7 +64,6 @@ struct SettingsView: View {
                 }
 
                 Button(role: .destructive) {
-                    XMHLSProxyServer.shared.stop()
                     radioService.signOut()
                 } label: {
                     Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")

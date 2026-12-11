@@ -12,7 +12,7 @@ struct FavoritesView: View {
                 ContentUnavailableView {
                     Label("No Favorites", systemImage: "star")
                 } description: {
-                    Text("Swipe right on a channel to add it to favorites.")
+                    Text("Swipe left on a channel to add it to favorites.")
                 }
             } else {
                 List {
@@ -93,8 +93,8 @@ struct FavoritesView: View {
 
     private func tuneChannel(_ channel: XMChannel) async {
         tuningChannelId = channel.id
-        await radioService.startPlayback(channel: channel)
+        let started = await radioService.startPlayback(channel: channel)
         tuningChannelId = nil
-        selectedTab = 0
+        if started { selectedTab = 0 }
     }
 }

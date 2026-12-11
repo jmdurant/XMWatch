@@ -30,41 +30,30 @@ public func PostSync(request: Dictionary<String, Any>, endpoint: String, method:
     urlReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     
     let task = URLSession.shared.dataTask(with: urlReq ) { ( data, response, error ) in
-        
+        defer { semaphore.signal() }
+
         if let error = error {
-               print("Error: \(error.localizedDescription)")
-               return
-           }
-           
-//           if let data = data, let responseString = String(data: data, encoding: .utf8) {
-//               print("Response String: \(responseString)")
-//           } else {
-//               print("Failed to convert data to string")
-//           }
-        
-        //MARK: Here we are chaining multiple if lets, you can also be lazy with names one time only for each one
+            print("Error: \(error.localizedDescription)")
+            PostTupleHandler((message: error.localizedDescription, success: false, data: [:], response: response as? HTTPURLResponse))
+            return
+        }
+
         if let response = response, let data = data, let http_url_response = response as? HTTPURLResponse {
-            
-            //MARK: Here we are unwrapping the result directly in the try statement
-            do { if let result =
-                        try JSONSerialization.jsonObject(with: data, options: JSONSerialization.ReadingOptions.allowFragments) as? Dictionary<String, Any> {
-                let return_tuple = (message: method + " was successful.", success: true, data: result, response: http_url_response ) as PostReturnTuple
-                
-                
-                
-                
-                PostTupleHandler(return_tuple)
-            }
+            do {
+                if let result = try JSONSerialization.jsonObject(with: data, options: JSONSerialization.ReadingOptions.allowFragments) as? Dictionary<String, Any> {
+                    let return_tuple = (message: method + " was successful.", success: true, data: result, response: http_url_response) as PostReturnTuple
+                    PostTupleHandler(return_tuple)
+                } else {
+                    PostTupleHandler((message: method + " invalid JSON object.", success: false, data: [:], response: http_url_response))
+                }
             } catch {
-                print("2")
                 print(error)
-                let dummy = (message: method + " failed in do try catch.", success: false, data: ["": ""], response: http_url_response ) as PostReturnTuple
+                let dummy = (message: method + " failed in do try catch.", success: false, data: ["": ""], response: http_url_response) as PostReturnTuple
                 PostTupleHandler(dummy)
             }
+        } else {
+            PostTupleHandler(dummy)
         }
-        
-        //MARK - for Sync
-        semaphore.signal()
     }
     
     task.resume()

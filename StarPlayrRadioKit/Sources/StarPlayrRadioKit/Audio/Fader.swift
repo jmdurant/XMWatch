@@ -25,7 +25,11 @@ public extension AVPlayer {
         
         volume = from
         
-        guard from != to else { return nil }
+        guard from != to, duration > 0 else {
+            volume = to
+            completion?()
+            return nil
+        }
         
         let interval: Float = 0.1
         let range = to-from
@@ -45,7 +49,10 @@ public extension AVPlayer {
         }
         
         return Timer.scheduledTimer(withTimeInterval: Double(interval), repeats: true, block: { [weak self] (timer) in
-            guard let self = self else { return }
+            guard let self = self else {
+                timer.invalidate()
+                return
+            }
             
             DispatchQueue.main.async {
                 if !reachedTarget() {

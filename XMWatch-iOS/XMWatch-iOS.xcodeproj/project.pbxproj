@@ -24,6 +24,7 @@
 		4452469DFA433DD4BE689709 /* XMWatch-watchOS.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 07BD8E34928FA716F0580DCE /* XMWatch-watchOS.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		46486D7F9946204A44C52834 /* StarPlayrRadioKit in Frameworks */ = {isa = PBXBuildFile; productRef = FCF41B1A3E9E2084C687F5E5 /* StarPlayrRadioKit */; };
 		4DB69B19193F544822120D2D /* XMWatchAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB700136DBD3131A25FAB4E2 /* XMWatchAppIntents.swift */; };
+		53D010DF9564BC77C8F287F2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4D70DCE31C84FD0FC9DF81F9 /* PrivacyInfo.xcprivacy */; };
 		55D40EC07387BB242B8B2B9F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F5F3BD33EC2E4E20E8DFFA9F /* Assets.xcassets */; };
 		581FEA7939137638A4446C36 /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4B449D15D024F9CFAB95F2DF /* MWDATCore */; };
 		6DD68EFAA72DFF64A37DFFCF /* StarPlayrRadioKit in Frameworks */ = {isa = PBXBuildFile; productRef = 89410FD67E92CB93ADA4B94A /* StarPlayrRadioKit */; };
@@ -38,6 +39,7 @@
 		9505E35CB199210FD1E113B8 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3372D6160BB916AD20710233 /* ContentView.swift */; };
 		97A3187A87FED8657CA5B88C /* PlayerCoordinating.swift in Sources */ = {isa = PBXBuildFile; fileRef = B617EF3CB4DDD6ED899B99B6 /* PlayerCoordinating.swift */; };
 		981F4560E4B6E38296208240 /* XMRadioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA58202CE3EC6C4C4DCFF152 /* XMRadioService.swift */; };
+		98716F7112462A21435E04DD /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4D70DCE31C84FD0FC9DF81F9 /* PrivacyInfo.xcprivacy */; };
 		9B06D2616DA85B88C6C33416 /* PhonePlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03AD5D5B17440813560EC82F /* PhonePlaybackState.swift */; };
 		A23E7599F56004B93D2FD49D /* XMChannelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFCCDE12EB7D501279B48DC /* XMChannelsView.swift */; };
 		A30B43B44527CB89BC4259C1 /* MWDATDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = B8162DB7ECCEBF22F51687F3 /* MWDATDisplay */; };
@@ -130,6 +132,7 @@
 		46DE8391F13202883C600772 /* XMWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XMWatchApp.swift; sourceTree = "<group>"; };
 		46E8425F0689FE3B87D56EA5 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		4B42ECB72B27EB155F0F40B4 /* XMSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XMSettingsView.swift; sourceTree = "<group>"; };
+		4D70DCE31C84FD0FC9DF81F9 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		531FC33F8C4C7B8640D004C8 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
 		588E06CAEB341B714AB07B6B /* PlayerTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerTrack.swift; sourceTree = "<group>"; };
 		5EEDF94B64FA82DC32410185 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -343,6 +346,7 @@
 				D39EA6DE8627BFFF3EA97300 /* Player */,
 				715B5FA2B52FBB61645BB77A /* Services */,
 				588843F13B954DBEA3DCD4A9 /* Services */,
+				A0C757CFD79B92E67D1B19C8 /* Shared */,
 				06D4B6D2F65BD862FF53052B /* XMWatch-watchOS */,
 				D7E7B686582DDDD28C1B3BB6 /* XMWatchWidget */,
 				AE03A43D484A11666461398A /* Products */,
@@ -369,6 +373,15 @@
 				8DE48114602521A9EC77DBE5 /* StarPlayrRadioKit */,
 			);
 			name = Packages;
+			sourceTree = "<group>";
+		};
+		A0C757CFD79B92E67D1B19C8 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				4D70DCE31C84FD0FC9DF81F9 /* PrivacyInfo.xcprivacy */,
+			);
+			name = Shared;
+			path = ../Shared;
 			sourceTree = "<group>";
 		};
 		AE03A43D484A11666461398A /* Products */ = {
@@ -625,6 +638,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A7422B9B1984B61150D2B4C5 /* Assets.xcassets in Resources */,
+				98716F7112462A21435E04DD /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -633,6 +647,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8726818B9A4E8EEA1094963F /* Assets.xcassets in Resources */,
+				53D010DF9564BC77C8F287F2 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -814,7 +829,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "../XMWatch-watchOS/XMWatchWidget/XMWatchWidget.entitlements";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "../XMWatch-watchOS/XMWatchWidget/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
@@ -834,7 +849,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "XMWatch-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -856,7 +871,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "../XMWatch-watchOS/XMWatchWidget/XMWatchWidget.entitlements";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "../XMWatch-watchOS/XMWatchWidget/Info.plist";
@@ -913,7 +928,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "../XMWatch-watchOS/XMWatch-watchOS.entitlements";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "../XMWatch-watchOS/Info.plist";
 				MARKETING_VERSION = 1.0.0;
@@ -992,7 +1007,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "../XMWatch-watchOS/XMWatch-watchOS.entitlements";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "../XMWatch-watchOS/Info.plist";
@@ -1014,7 +1029,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "XMWatch-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;

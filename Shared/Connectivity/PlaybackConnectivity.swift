@@ -62,6 +62,7 @@ final class PlaybackConnectivity: NSObject, WCSessionDelegate {
         do {
             try session.updateApplicationContext(state.payload)
             lastPublishedState = state
+            errorMessage = nil
         }
         catch { errorMessage = "Could not sync playback to Apple Watch." }
         if session.isReachable {
@@ -72,6 +73,7 @@ final class PlaybackConnectivity: NSObject, WCSessionDelegate {
 
     func refresh() {
         #if os(watchOS)
+        guard let session, session.activationState == .activated else { return }
         send(.refresh)
         #else
         publish(snapshot())
@@ -97,8 +99,9 @@ final class PlaybackConnectivity: NSObject, WCSessionDelegate {
         // Commands are immediate only: never queue a play/pause for later delivery.
         session.sendMessage(["command": command.rawValue], replyHandler: { [weak self] reply in
             Task { @MainActor in
-                self?.accept(reply)
-                self?.finish(id: id, error: reply["error"] as? String)
+                guard let self, self.commandID == id else { return }
+                self.accept(reply)
+                self.finish(id: id, error: reply["error"] as? String)
             }
         }, errorHandler: { [weak self] _ in
             Task { @MainActor in self?.finish(id: id, error: "Could not reach iPhone. Try again.") }
@@ -116,10 +119,17 @@ final class PlaybackConnectivity: NSObject, WCSessionDelegate {
 
     private func accept(_ payload: [String: Any]) {
         inbox.accept(payload)
+        if !isCommandPending, payload["error"] == nil {
+            errorMessage = nil
+        }
     }
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
+            guard activationState == .activated, error == nil else {
+                self.isReachable = false
+                return
+            }
             self.isReachable = session.isReachable
             #if os(watchOS)
             self.accept(session.receivedApplicationContext)

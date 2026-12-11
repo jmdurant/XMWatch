@@ -8,8 +8,23 @@
 import Foundation
 
 //Cached verison of Playlist
-public func Playlist(channelid: String) -> String {
-    let bitrate = Network.ability.networkIsCellular ? "64k" : "256k"
+public enum XMStreamRate: String, CaseIterable {
+    case standard = "64k", high = "256k"
+
+    public static func preferred(cellular: Bool, defaults: UserDefaults) -> Self {
+        let key = cellular ? "xm_cellular_stream_rate" : "xm_wifi_stream_rate"
+        return defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? (cellular ? .standard : .high)
+    }
+
+    public static var current: Self {
+        preferred(cellular: Network.ability.networkIsCellular, defaults: .standard)
+    }
+
+    public var label: String { self == .high ? "256 kbps" : "64 kbps" }
+}
+
+public func Playlist(channelid: String, rate: XMStreamRate = .current) -> String {
+    let bitrate = rate.rawValue
 
     let size = "medium"
     let underscore = "_"

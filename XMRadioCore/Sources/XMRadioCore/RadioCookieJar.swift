@@ -13,13 +13,16 @@ struct RadioCookieJar {
         let allowed = [region.host, "." + region.host, region == .us ? "siriusxm.com" : "siriusxm.ca",
             region == .us ? ".siriusxm.com" : ".siriusxm.ca"]
         for saved in snapshot {
-            guard allowed.contains(saved.domain), saved.path.hasPrefix("/"),
-                  !saved.name.contains(where: { $0 == "\r" || $0 == "\n" || $0 == ";" }),
-                  !saved.value.contains(where: { $0 == "\r" || $0 == "\n" || $0 == ";" }) else {
+            let domain = saved.domain.lowercased()
+            guard allowed.contains(domain), saved.path.hasPrefix("/"),
+                  !saved.name.isEmpty,
+                  !saved.name.contains(where: { $0 == "=" || $0 == ";" || $0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }),
+                  !saved.value.contains(where: { $0 == ";" || $0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }) else {
                 throw RadioAPIError.malformedResponse
             }
             var properties: [HTTPCookiePropertyKey: Any] = [.name: saved.name, .value: saved.value,
-                .domain: saved.domain, .path: saved.path, .secure: saved.secure ? "TRUE" : "FALSE"]
+                .domain: domain, .path: saved.path]
+            if saved.secure { properties[.secure] = "TRUE" }
             if let expiry = saved.expiry { properties[.expires] = expiry }
             guard let cookie = HTTPCookie(properties: properties) else { throw RadioAPIError.malformedResponse }
             if cookie.expiresDate.map({ $0 > Date() }) ?? true { cookies.append(cookie) }

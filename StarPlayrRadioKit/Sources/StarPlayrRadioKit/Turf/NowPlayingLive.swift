@@ -60,14 +60,17 @@ public func processNPL(data: NowPlayingLiveStruct) {
                 if let artist = cut?.artists.first?.name, let song = cut?.title, let art = cut?.album?.creativeArts {
 
                     for albumart in art.reversed() where albumart.relativeURL.contains("_m.") {
-                       
-                        guard
-                            let key = sha256(artist + song)
-                        else {
-                            return
+                        let artURL = albumart.relativeURL.replacingOccurrences(of: "%Album_Art%", with: "https://albumart.siriusxm.com")
+                        let trimmedKey = sha256(
+                            artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                                + song.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                        if let trimmedKey {
+                            MemBase[trimmedKey] = artURL
                         }
-                        
-                        MemBase[key] = albumart.relativeURL.replacingOccurrences(of: "%Album_Art%", with: "http://albumart.siriusxm.com")
+                        if let rawKey = sha256(artist + song), rawKey != trimmedKey {
+                            MemBase[rawKey] = artURL
+                        }
                     }
                 }
             }

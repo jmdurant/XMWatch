@@ -7,11 +7,29 @@ struct XMChannelsView: View {
     @State private var searchText = ""
     @State private var selectedCategory = "All"
     @State private var tuningChannelId: String?
+    @State private var isLoadingChannels = false
+    @State private var loadFailed = false
 
     var body: some View {
         Group {
             if radioService.channels.isEmpty {
-                ProgressView("Loading channels...")
+                if loadFailed && !isLoadingChannels {
+                    VStack(spacing: 8) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("Unable to Load Channels")
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                        Button("Retry") {
+                            Task { await fetchChannels() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                } else {
+                    ProgressView("Loading channels...")
+                }
             } else {
                 List {
                     // Category picker
@@ -45,14 +63,22 @@ struct XMChannelsView: View {
         .navigationTitle("Channels")
         .task {
             if radioService.channels.isEmpty {
-                await radioService.loadChannels()
+                await fetchChannels()
             }
             await radioService.updatePDTCache()
         }
         .refreshable {
-            await radioService.loadChannels()
+            await fetchChannels()
             await radioService.updatePDTCache()
         }
+    }
+
+    private func fetchChannels() async {
+        isLoadingChannels = true
+        loadFailed = false
+        let ok = await radioService.loadChannels()
+        isLoadingChannels = false
+        loadFailed = !ok && radioService.channels.isEmpty
     }
 
     private var filteredChannels: [XMChannel] {
@@ -67,7 +93,9 @@ struct XMChannelsView: View {
             result = result.filter {
                 $0.name.lowercased().contains(query) ||
                 $0.number.contains(query) ||
-                ($0.artist?.lowercased().contains(query) ?? false)
+                $0.category.lowercased().contains(query) ||
+                ($0.artist?.lowercased().contains(query) ?? false) ||
+                ($0.song?.lowercased().contains(query) ?? false)
             }
         }
 

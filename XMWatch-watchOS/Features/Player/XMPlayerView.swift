@@ -47,6 +47,7 @@ struct XMPlayerView: View {
                             Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
+                    XMWatchArtwork(address: radioService.nowPlayingArtURL ?? channel.mediumImageURL)
                     if radioService.isBuffering || radioService.isReconnecting {
                         ProgressView(radioService.isReconnecting ? "Reconnecting on Watch…" : "Tuning on Watch…")
                     }
@@ -82,6 +83,25 @@ struct XMPlayerView: View {
                     .accessibilityIdentifier("watch.player.phoneControls")
             }
             .padding(.horizontal, 4)
+        }
+    }
+}
+
+struct XMWatchArtwork: View {
+    let address: String?
+    @Environment(\.systemPrefersReducedResourceUsage) private var reduceResources
+
+    var body: some View {
+        if !reduceResources, let address, let url = URL(string: address),
+           ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFit()
+                        .frame(maxWidth: 76, maxHeight: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 }

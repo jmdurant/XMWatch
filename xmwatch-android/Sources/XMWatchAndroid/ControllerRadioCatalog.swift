@@ -21,6 +21,13 @@ import XMRadioCore
     private var images: [String: URL] = [:]
     private let root = "media:v1:W10"
     private let resume = "media:v1:WyJyZXN1bWUiXQ"
+    private let artworkSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        return URLSession(configuration: config)
+    }()
     private func store(_ node: Node) throws -> String {
         let key = [node.kind, node.channel?.id ?? "", node.imageURL?.absoluteString ?? "", node.query, String(node.start)]
             .map { "\($0.utf8.count):\($0)" }.joined()
@@ -152,9 +159,15 @@ import XMRadioCore
         if let file = images[url.absoluteString], FileManager.default.fileExists(atPath: file.path) { return file.path }
         do {
             var request = URLRequest(url: url); request.timeoutInterval = 8
-            let (data, response) = try await URLSession.shared.data(for: request)
+            request.httpShouldHandleCookies = false
+            let (data, response) = try await artworkSession.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200,
-                response.url?.scheme == "https", data.count <= 8 * 1024 * 1024,
+                let finalURL = response.url, finalURL.scheme == "https",
+                let finalHost = finalURL.host?.lowercased(),
+                finalHost == url.host?.lowercased()
+                    || finalHost == "siriusxm.com" || finalHost.hasSuffix(".siriusxm.com")
+                    || finalHost == "siriusxm.ca" || finalHost.hasSuffix(".siriusxm.ca"),
+                data.count <= 8 * 1024 * 1024,
                 model.controllerScope == current, scope == current else { return "" }
             let root = URL(fileURLWithPath: AndroidRadio.shared.cachePath).appendingPathComponent("posters", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

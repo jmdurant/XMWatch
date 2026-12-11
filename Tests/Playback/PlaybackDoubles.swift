@@ -22,7 +22,7 @@ final class AVPlayerController {
     init(options: PlayerOptions) {}
     func play(_ url: URL) { Self.playedURLs.append(url); Self.onPlay?(self) }
     func pause() { paused = true }
-    func destruct() { destroyed = true }
+    func destruct(deactivateAudioSession: Bool = true) { destroyed = true }
     func logPlayerState() {}
 }
 typealias WatchAVPlayerController = AVPlayerController

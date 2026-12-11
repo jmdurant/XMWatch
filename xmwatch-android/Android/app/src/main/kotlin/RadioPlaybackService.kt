@@ -103,10 +103,11 @@ class RadioPlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         if (access.canRoute(controllerInfo, packageName)) session else null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "xmwatch.CANCEL") {
+        val authorized = intent?.getStringExtra(RadioEngine.EXTRA_INTERNAL_TOKEN) == RadioEngine.internalToken
+        if (authorized && intent?.action == "xmwatch.CANCEL") {
             engine.noteInterruption("stop"); engine.pause(); stopSelf(); return START_NOT_STICKY
         }
-        if (intent?.action == "xmwatch.PREPARE") { showPreparing(); return START_NOT_STICKY }
+        if (authorized && intent?.action == "xmwatch.PREPARE") { showPreparing(); return START_NOT_STICKY }
         return super.onStartCommand(intent, flags, startId)
     }
     override fun onUpdateNotificationAsync(session: MediaSession, required: Boolean): ListenableFuture<Void?> {
@@ -123,7 +124,9 @@ class RadioPlaybackService : MediaLibraryService() {
             .setContentText("XMWatch").setOngoing(true).setSilent(true)
             .setContentIntent(openPlayer())
             .addAction(android.R.drawable.ic_media_pause, "Cancel", PendingIntent.getService(this, 2,
-                Intent(this, RadioPlaybackService::class.java).setAction("xmwatch.CANCEL"),
+                Intent(this, RadioPlaybackService::class.java)
+                    .setAction("xmwatch.CANCEL")
+                    .putExtra(RadioEngine.EXTRA_INTERNAL_TOKEN, RadioEngine.internalToken),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
             notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)

@@ -2,16 +2,49 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
+private let debugLogQueue = DispatchQueue(label: "com.xmwatch.debuglog", qos: .utility)
+
 func writeDebug(_ msg: String) {
     guard UserDefaults.standard.bool(forKey: "xm_debug_mode") else { return }
-    let path = NSHomeDirectory() + "/tmp/xmwatch-debug.log"
     let line = "\(Date()): \(msg)\n"
-    if let handle = FileHandle(forWritingAtPath: path) {
-        handle.seekToEndOfFile()
-        handle.write(line.data(using: .utf8)!)
-        handle.closeFile()
-    } else {
-        FileManager.default.createFile(atPath: path, contents: line.data(using: .utf8))
+    guard let data = line.data(using: .utf8) else { return }
+    debugLogQueue.async {
+        let path = NSHomeDirectory() + "/tmp/xmwatch-debug.log"
+        let fm = FileManager.default
+        if let attrs = try? fm.attributesOfItem(atPath: path),
+           let size = attrs[.size] as? NSNumber,
+           size.intValue > 512 * 1024 {
+            try? fm.removeItem(atPath: path)
+        }
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            handle.closeFile()
+        } else {
+            fm.createFile(atPath: path, contents: data)
+        }
+    }
+}
+
+private final class WatchNotificationTokenStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [NSObjectProtocol] = []
+
+    func append(_ token: NSObjectProtocol) {
+        lock.withLock { tokens.append(token) }
+    }
+
+    func removeAll() {
+        let snapshot = lock.withLock { () -> [NSObjectProtocol] in
+            let current = tokens
+            tokens.removeAll()
+            return current
+        }
+        snapshot.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    deinit {
+        removeAll()
     }
 }
 
@@ -23,7 +56,7 @@ final class WatchAVPlayerController: PlayerCoordinating {
     private var rateObservation: NSKeyValueObservation?
     private var bufferEmptyObservation: NSKeyValueObservation?
     private var likelyToKeepUpObservation: NSKeyValueObservation?
-    private var notificationTokens: [NSObjectProtocol] = []
+    private let notificationTokens = WatchNotificationTokenStore()
     private var stallEscalationTask: Task<Void, Never>?
     private var audioSelectionGroup: AVMediaSelectionGroup?
     private var subtitleSelectionGroup: AVMediaSelectionGroup?
@@ -74,12 +107,23 @@ final class WatchAVPlayerController: PlayerCoordinating {
                 }
                 self.audioSessionReady = true
                 self.player?.play()
+                if self.player?.currentItem?.status == .readyToPlay {
+                    self.onMediaLoaded?()
+                }
+                if self.player?.currentItem?.isPlaybackBufferEmpty == true {
+                    self.handleStall()
+                }
             }
         }
     }
 
     func play(_ url: URL) {
-        writeDebug("[WatchAVPlayer] play url=\(url.absoluteString)")
+        writeDebug("[WatchAVPlayer] play path=\(url.path)")
+        removeObservers()
+        player?.pause()
+        lastObservedPosition = nil
+        isBuffering = false
+        audioSessionReady = false
         isPausedByUser = false
         isSuspended = false
         let asset = AVURLAsset(url: url)
@@ -165,7 +209,7 @@ final class WatchAVPlayerController: PlayerCoordinating {
         guard let item = player?.currentItem else { return }
         guard let group = audioSelectionGroup else { return }
 
-        if let id, id < group.options.count {
+        if let id, id >= 0, id < group.options.count {
             item.select(group.options[id], in: group)
         }
     }
@@ -237,6 +281,10 @@ final class WatchAVPlayerController: PlayerCoordinating {
     }
 
     func destruct() {
+        destruct(deactivateAudioSession: true)
+    }
+
+    func destruct(deactivateAudioSession: Bool) {
         activationGeneration = UUID()
         isPausedByUser = true
         audioSessionReady = false
@@ -255,7 +303,9 @@ final class WatchAVPlayerController: PlayerCoordinating {
         subtitleSelectionGroup = nil
         shouldResumeAfterInterruption = false
         isBuffering = false
-        try? AVAudioSession.sharedInstance().setActive(false)
+        if deactivateAudioSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// Single owner of the buffering flag, so a healthy stream doesn't republish it on
@@ -311,8 +361,11 @@ final class WatchAVPlayerController: PlayerCoordinating {
     }
 
     private func loadSelectionGroups(for item: AVPlayerItem) async {
-        audioSelectionGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible)
-        subtitleSelectionGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        let audible = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+        let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        guard player?.currentItem === item else { return }
+        audioSelectionGroup = audible
+        subtitleSelectionGroup = legible
     }
 
     private func setupObservers() {
@@ -352,7 +405,11 @@ final class WatchAVPlayerController: PlayerCoordinating {
                         writeDebug("[WatchAVPlayer] resuming playback after readyToPlay")
                         self?.player?.play()
                     }
-                    self?.onMediaLoaded?()
+                    // On watchOS, wait for async AVAudioSession activation before signaling media loaded
+                    // so NowPlayingView doesn't replace explicit Watch controls prematurely.
+                    if self?.audioSessionReady == true {
+                        self?.onMediaLoaded?()
+                    }
                 case .failed:
                     writeDebug("[WatchAVPlayer] FAILED: \(item.error?.localizedDescription ?? "unknown")")
                     self?.onPlaybackFailed?(item.error)
@@ -370,7 +427,7 @@ final class WatchAVPlayerController: PlayerCoordinating {
         }
 
         // Buffer underrun → potential stall.
-        bufferEmptyObservation = player.currentItem?.observe(\.isPlaybackBufferEmpty) { [weak self] item, _ in
+        bufferEmptyObservation = player.currentItem?.observe(\.isPlaybackBufferEmpty, options: [.initial, .new]) { [weak self] item, _ in
             guard item.isPlaybackBufferEmpty else { return }
             Task { @MainActor in self?.handleStall() }
         }
@@ -447,7 +504,11 @@ final class WatchAVPlayerController: PlayerCoordinating {
                    recommendation == .shouldResume,
                    !self.isPausedByUser {
                     self.isSuspended = false
-                    self.configureAudioSession()
+                    if self.player?.currentItem?.status == .failed {
+                        self.onPlaybackStalled?()
+                    } else {
+                        self.configureAudioSession()
+                    }
                 } else if self.shouldResumeAfterInterruption {
                     self.onPauseRequested?()
                 }
@@ -479,7 +540,9 @@ final class WatchAVPlayerController: PlayerCoordinating {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.player != nil else { return }
-                guard !self.isPausedByUser, !self.isSuspended else { return }
+                self.audioSessionReady = false
+                self.isSuspended = false
+                guard !self.isPausedByUser else { return }
                 self.onPlaybackStalled?()
             }
         })
@@ -500,7 +563,6 @@ final class WatchAVPlayerController: PlayerCoordinating {
         likelyToKeepUpObservation = nil
         stallEscalationTask?.cancel()
         stallEscalationTask = nil
-        notificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         notificationTokens.removeAll()
     }
 }

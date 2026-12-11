@@ -58,8 +58,9 @@ final class XMRadioService {
     }
 
     private var tokenRefreshTime: Int = 0
-    private var pdtCache: [String: Any] = [:]
     private(set) var metadataPollInterval: TimeInterval = 8
+    private static let maxRecoveryAttempts = 20
+    private static let maxDebugLogLength = 16_000
 
     init(httpSession: URLSession = .shared, now: @escaping () -> Date = Date.init,
          configureEnvironment: @escaping (String) async -> Void = { region in
@@ -85,6 +86,9 @@ final class XMRadioService {
     private func dbg(_ msg: String) {
         guard UserDefaults.standard.bool(forKey: "xm_debug_mode") else { return }
         debugLog += "\n" + msg
+        if debugLog.count > Self.maxDebugLogLength {
+            debugLog = String(debugLog.suffix(Self.maxDebugLogLength))
+        }
         log.info("\(msg)")
         writeDebug(msg)
     }
@@ -139,8 +143,8 @@ final class XMRadioService {
               let chunk = chunks.firstObject as? NSDictionary,
               let key = chunk["key"] as? String,
               let decodedKey = Data(base64Encoded: key), decodedKey.count == 16,
-              chunk["keyUrl"] is String,
-              module.value(forKeyPath: "moduleResponse.liveChannelData.hlsConsumptionInfo") is String else {
+              let keyurl = chunk["keyUrl"] as? String,
+              let consumer = module.value(forKeyPath: "moduleResponse.liveChannelData.hlsConsumptionInfo") as? String else {
             dbg("session response missing valid playback keys")
             return false
         }
@@ -153,38 +157,25 @@ final class XMRadioService {
 
             for cookie in cookies where cookie.name == "SXMAKTOKEN" {
                 let t = cookie.value
-                if t.count > 45 {
+                if t.count >= 46 {
                     let startIndex = t.index(t.startIndex, offsetBy: 3)
                     let endIndex = t.index(t.startIndex, offsetBy: 45)
                     userX.token = String(t[startIndex...endIndex])
-                    UserDefaults.standard.set(userX.token, forKey: "token")
-                    dbg("token set: \(userX.token.prefix(8))...")
+                    RadioKeychain.setString(userX.token, forKey: "token")
+                    dbg("token updated")
                 }
             }
         }
 
-        // Extract encryption keys
-        let dict = result.data as NSDictionary
-        if let s = dict.value(forKeyPath: "ModuleListResponse.moduleList.modules") as? NSArray,
-           let x = s.firstObject as? NSDictionary {
-            if let customAudioInfos = x.value(forKeyPath: "moduleResponse.liveChannelData.customAudioInfos") as? NSArray,
-               let c = customAudioInfos.firstObject as? NSDictionary,
-               let chunk = c.value(forKeyPath: "chunks.chunks") as? NSArray,
-               let d = chunk.firstObject as? NSDictionary,
-               let key = d.value(forKeyPath: "key") as? String,
-               let keyurl = d.value(forKeyPath: "keyUrl") as? String,
-               let consumer = x.value(forKeyPath: "moduleResponse.liveChannelData.hlsConsumptionInfo") as? String {
+        // Store validated encryption keys in Keychain
+        userX.key = key
+        userX.keyurl = keyurl
+        userX.consumer = consumer
 
-                userX.key = key
-                userX.keyurl = keyurl
-                userX.consumer = consumer
-
-                UserDefaults.standard.set(key, forKey: "key")
-                UserDefaults.standard.set(keyurl, forKey: "keyurl")
-                UserDefaults.standard.set(consumer, forKey: "consumer")
-                dbg("keys set")
-            }
-        }
+        RadioKeychain.setString(key, forKey: "key")
+        RadioKeychain.setString(keyurl, forKey: "keyurl")
+        RadioKeychain.setString(consumer, forKey: "consumer")
+        dbg("keys set")
 
         return true
     }
@@ -193,9 +184,10 @@ final class XMRadioService {
     /// after the app was killed and the auth cookies were lost — without touching
     /// `status` or reloading channels, so playback recovery doesn't bounce the UI
     /// back to the sign-in screen.
-    private func reauthenticate() async -> Bool {
+    private func reauthenticate(generation: UUID) async -> Bool {
+        guard status != .signedOut, generation == playbackGeneration else { return false }
         let user = UserDefaults.standard.string(forKey: "user") ?? ""
-        let pass = UserDefaults.standard.string(forKey: "pass") ?? ""
+        let pass = RadioKeychain.string(forKey: "pass") ?? ""
         guard !user.isEmpty, !pass.isEmpty else {
             dbg("reauth: no stored credentials")
             return false
@@ -206,7 +198,7 @@ final class XMRadioService {
             dbg("reauth: login POST failed")
             return false
         }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, status != .signedOut, generation == playbackGeneration else { return false }
         let tuple: PostReturnTuple = (
             message: "login",
             success: true,
@@ -222,10 +214,12 @@ final class XMRadioService {
     /// call fails. A failed session is most often a lost/expired auth cookie,
     /// which only a fresh login can restore.
     private func ensureSession(channelId: String) async -> Bool {
+        let generation = playbackGeneration
         if await asyncSession(channelId: channelId) { return true }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, generation == playbackGeneration else { return false }
         dbg("session failed — attempting re-login")
-        guard await reauthenticate() else { return false }
+        guard await reauthenticate(generation: generation) else { return false }
+        guard !Task.isCancelled, generation == playbackGeneration else { return false }
         return await asyncSession(channelId: channelId)
     }
 
@@ -266,7 +260,7 @@ final class XMRadioService {
         dbg("configure: \(region)")
         await configureEnvironment(region)
 
-        let autoGupid = UserDefaults.standard.string(forKey: "gupid") ?? ""
+        let autoGupid = RadioKeychain.string(forKey: "gupid") ?? ""
         let autoChannels = UserDefaults.standard.dictionary(forKey: "channels") ?? [:]
         dbg("configure: gupid=\(autoGupid.isEmpty ? "empty" : "present") ch=\(autoChannels.count)")
         if !autoGupid.isEmpty && autoChannels.count > 1 {
@@ -331,32 +325,13 @@ final class XMRadioService {
 
         guard let channelsResult = await asyncPost(request: channelsReq.request, endpoint: channelsReq.endpoint) else {
             dbg("channels POST failed")
+            clearStoredCredentials()
             errorMessage = "Network error loading channels"
             status = .signedOut
             return false
         }
 
         dbg("channels HTTP \(channelsResult.response.statusCode)")
-
-        let topKeys = Array(channelsResult.data.keys.prefix(5))
-        dbg("response keys: \(topKeys)")
-
-        let chDict = channelsResult.data as NSDictionary
-        let mlrObj = chDict.value(forKeyPath: "ModuleListResponse")
-        if let mlrDict = mlrObj as? NSDictionary {
-            dbg("MLR keys: \(mlrDict.allKeys)")
-            let moduleList = mlrDict.value(forKey: "moduleList")
-            if let mlDict = moduleList as? NSDictionary {
-                dbg("moduleList keys: \(mlDict.allKeys)")
-            } else {
-                dbg("moduleList: \(String(describing: moduleList).prefix(200))")
-            }
-            if let msgs = mlrDict.value(forKey: "messages") as? NSArray {
-                dbg("messages: \(msgs)")
-            }
-        } else {
-            dbg("MLR not dict: \(String(describing: mlrObj).prefix(200))")
-        }
 
         let chTuple: PostReturnTuple = (
             message: "channels",
@@ -368,6 +343,7 @@ final class XMRadioService {
         dbg("processChannels: \(chProcessed.success) - \(chProcessed.message)")
 
         if !chProcessed.success {
+            clearStoredCredentials()
             errorMessage = "Channels failed: HTTP \(channelsResult.response.statusCode) - \(chProcessed.message)"
             status = .signedOut
             return false
@@ -412,7 +388,7 @@ final class XMRadioService {
                   let name = dict["name"] as? String else { continue }
 
             let category = dict["category"] as? String ?? "Other"
-            let mediumImage = dict["mediumImage"] as? String ?? ""
+            let mediumImage = normalizedSiriusXMImageURL(dict["mediumImage"] as? String ?? "")
 
             let channel = XMChannel(
                 id: channelId,
@@ -532,17 +508,21 @@ final class XMRadioService {
             metadataPollInterval = marker == nil ? 2 : min(8, max(1, untilBoundary))
             let artist = marker?.cut?.artists.first?.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let song = marker?.cut?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            nowPlayingArtist = artist?.isEmpty == false ? artist : nil
-            nowPlayingSong = song?.isEmpty == false ? song : nil
+            let newArtist = artist?.isEmpty == false ? artist : nil
+            let newSong = song?.isEmpty == false ? song : nil
             var artworkURL: String?
-            if let artist = nowPlayingArtist, let song = nowPlayingSong,
+            if let artist = newArtist, let song = newSong,
                let key = sha256(artist + song) {
                 artworkURL = MemBase[key] ?? nil
             }
-            nowPlayingArtURL = artworkURL
-            currentChannel?.artist = nowPlayingArtist
-            currentChannel?.song = nowPlayingSong
-            currentChannel?.albumArtURL = nowPlayingArtURL
+            if nowPlayingArtist != newArtist { nowPlayingArtist = newArtist }
+            if nowPlayingSong != newSong { nowPlayingSong = newSong }
+            if nowPlayingArtURL != artworkURL { nowPlayingArtURL = artworkURL }
+            if currentChannel?.artist != newArtist || currentChannel?.song != newSong || currentChannel?.albumArtURL != artworkURL {
+                currentChannel?.artist = newArtist
+                currentChannel?.song = newSong
+                currentChannel?.albumArtURL = artworkURL
+            }
         } catch {
             dbg("[NPL] error: \(error)")
         }
@@ -558,18 +538,19 @@ final class XMRadioService {
         urlReq.httpMethod = "GET"
         urlReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         urlReq.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlReq.timeoutInterval = 60
+        urlReq.timeoutInterval = 30
 
-        var pdtData: [String: Any] = [:]
+        let pdtData: [String: Any]
         do {
-            let (data, _) = try await httpSession.data(for: urlReq)
+            let (data, response) = try await httpSession.data(for: urlReq)
+            guard let httpResp = response as? HTTPURLResponse,
+                  (200..<300).contains(httpResp.statusCode) else { return }
             let decoded = try JSONDecoder().decode(DiscoverChannelList.self, from: data)
             pdtData = processPDT(data: decoded)
         } catch {
-            // PDT fetch failed, keep existing cache
+            // PDT fetch failed; keep existing channel metadata intact
+            return
         }
-
-        pdtCache = pdtData
 
         for i in channels.indices {
             let number = channels[i].number
@@ -592,10 +573,8 @@ final class XMRadioService {
         userWantsPlayback = true
         isPaused = false
         isBuffering = true
-        playerController?.destruct()
+        playerController?.destruct(deactivateAudioSession: false)
         playerController = nil
-        nowPlayingManager?.invalidate()
-        nowPlayingManager = nil
         let task = Task { await self.performPlayback(channel: channel, generation: generation) }
         playbackTask = task
         let success = await task.value
@@ -636,7 +615,7 @@ final class XMRadioService {
         }
 
         guard playbackIsCurrent(generation), playerController?.isSuspended != true else { return false }
-        playerController?.destruct()
+        playerController?.destruct(deactivateAudioSession: false)
         nowPlayingManager?.invalidate()
 
         let controller = AVPlayerController(options: PlayerOptions())
@@ -744,10 +723,15 @@ final class XMRadioService {
         startPDTPolling()
         startTokenRefresh()
 
-        Task { @MainActor in
-            for i in 1...5 {
-                try? await Task.sleep(nanoseconds: UInt64(i) * 2_000_000_000)
-                controller.logPlayerState()
+        if UserDefaults.standard.bool(forKey: "xm_debug_mode") {
+            Task { @MainActor [weak self, weak controller] in
+                for i in 1...5 {
+                    try? await Task.sleep(nanoseconds: UInt64(i) * 2_000_000_000)
+                    guard let self, let controller,
+                          self.playbackIsCurrent(generation),
+                          self.playerController === controller else { return }
+                    controller.logPlayerState()
+                }
             }
         }
         return true
@@ -814,36 +798,38 @@ final class XMRadioService {
 
     private func startPDTPolling() {
         pdtTimer?.cancel()
-        pdtTimer = Task {
+        pdtTimer = Task { [weak self] in
             while !Task.isCancelled {
+                guard let self else { return }
                 // Fetch immediately, then follow the next audible marker boundary.
-                await updateNowPlaying()
+                await self.updateNowPlaying()
                 guard !Task.isCancelled else { return }
 
-                if let channel = currentChannel {
-                    let artURLString = nowPlayingArtURL ?? channel.largeImageURL
+                if let channel = self.currentChannel {
+                    let artURLString = self.nowPlayingArtURL ?? channel.largeImageURL
                     let artURL = artURLString.isEmpty ? nil : URL(string: artURLString)
-                    dbg("[NP-update] artSource=\(nowPlayingArtURL != nil ? "albumArt" : "channelLogo") url=\(artURLString.prefix(80))")
-                    nowPlayingManager?.updateMetadata(
-                        title: nowPlayingSong ?? channel.name,
-                        artist: nowPlayingArtist ?? "",
+                    self.dbg("[NP-update] artSource=\(self.nowPlayingArtURL != nil ? "albumArt" : "channelLogo") url=\(artURLString.prefix(80))")
+                    self.nowPlayingManager?.updateMetadata(
+                        title: self.nowPlayingSong ?? channel.name,
+                        artist: self.nowPlayingArtist ?? "",
                         channel: channel,
                         artworkURL: artURL
                     )
                 }
 
-                do { try await Task.sleep(for: .seconds(metadataPollInterval)) } catch { return }
+                let interval = self.metadataPollInterval
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             }
         }
     }
 
     private func startTokenRefresh() {
         tokenTimer?.cancel()
-        tokenTimer = Task {
+        tokenTimer = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-                guard !Task.isCancelled else { break }
-                await refreshTokenIfNeeded()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                await self.refreshTokenIfNeeded()
             }
         }
     }
@@ -870,6 +856,15 @@ final class XMRadioService {
                 }
             }
             while self.playbackIsCurrent(generation) {
+                if self.recoveryAttempt >= Self.maxRecoveryAttempts {
+                    self.isReconnecting = false
+                    self.isBuffering = false
+                    self.userWantsPlayback = false
+                    self.isPaused = true
+                    self.nowPlayingManager?.updatePlaybackState(rate: 0)
+                    self.errorMessage = "Unable to reconnect to stream."
+                    return
+                }
                 self.recoveryAttempt += 1
                 let delay = Self.recoveryDelay(attempt: self.recoveryAttempt)
                 do { try await self.recoveryWait(delay) } catch { return }
@@ -925,6 +920,7 @@ final class XMRadioService {
         proxyServer.stop()
         status = .signedOut
         userWantsPlayback = false
+        hasAttemptedAutoResume = false
         channels = []
         categories = []
         currentChannel = nil
@@ -933,18 +929,8 @@ final class XMRadioService {
         nowPlayingArtURL = nil
         errorMessage = nil
 
-        UserDefaults.standard.removeObject(forKey: "user")
-        UserDefaults.standard.removeObject(forKey: "pass")
-        UserDefaults.standard.removeObject(forKey: "gupid")
-        UserDefaults.standard.removeObject(forKey: "loggedin")
-        UserDefaults.standard.removeObject(forKey: "channels")
-        UserDefaults.standard.removeObject(forKey: "ids")
-        UserDefaults.standard.removeObject(forKey: "token")
-        UserDefaults.standard.removeObject(forKey: "key")
-        UserDefaults.standard.removeObject(forKey: "keyurl")
-        UserDefaults.standard.removeObject(forKey: "consumer")
-
-        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        clearStoredCredentials()
+        UserDefaults.standard.removeObject(forKey: "xm_last_channel")
     }
 
     // MARK: - Favorites

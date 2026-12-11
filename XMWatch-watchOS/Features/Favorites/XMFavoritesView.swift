@@ -43,6 +43,11 @@ struct XMFavoritesView: View {
             }
         }
         .navigationTitle("Favorites")
+        .task {
+            if radioService.channels.isEmpty {
+                _ = await radioService.loadChannels()
+            }
+        }
     }
 
     private var favoriteChannels: [XMChannel] {

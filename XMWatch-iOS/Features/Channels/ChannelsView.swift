@@ -7,11 +7,26 @@ struct ChannelsView: View {
     @State private var searchText = ""
     @State private var selectedCategory = "All"
     @State private var tuningChannelId: String?
+    @State private var isLoadingChannels = false
+    @State private var loadFailed = false
 
     var body: some View {
         Group {
             if radioService.channels.isEmpty {
-                ProgressView("Loading channels...")
+                if loadFailed && !isLoadingChannels {
+                    ContentUnavailableView {
+                        Label("Unable to Load Channels", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text("Check your connection and try again.")
+                    } actions: {
+                        Button("Retry") {
+                            Task { await fetchChannels() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    ProgressView("Loading channels...")
+                }
             } else {
                 List {
                     // Category picker
@@ -45,14 +60,22 @@ struct ChannelsView: View {
         .navigationTitle("Channels")
         .task {
             if radioService.channels.isEmpty {
-                await radioService.loadChannels()
+                await fetchChannels()
             }
             await radioService.updatePDTCache()
         }
         .refreshable {
-            await radioService.loadChannels()
+            await fetchChannels()
             await radioService.updatePDTCache()
         }
+    }
+
+    private func fetchChannels() async {
+        isLoadingChannels = true
+        loadFailed = false
+        let ok = await radioService.loadChannels()
+        isLoadingChannels = false
+        loadFailed = !ok && radioService.channels.isEmpty
     }
 
     private var filteredChannels: [XMChannel] {
@@ -67,7 +90,9 @@ struct ChannelsView: View {
             result = result.filter {
                 $0.name.lowercased().contains(query) ||
                 $0.number.contains(query) ||
-                ($0.artist?.lowercased().contains(query) ?? false)
+                $0.category.lowercased().contains(query) ||
+                ($0.artist?.lowercased().contains(query) ?? false) ||
+                ($0.song?.lowercased().contains(query) ?? false)
             }
         }
 
@@ -130,8 +155,8 @@ struct ChannelsView: View {
 
     private func tuneChannel(_ channel: XMChannel) async {
         tuningChannelId = channel.id
-        await radioService.startPlayback(channel: channel)
+        let started = await radioService.startPlayback(channel: channel)
         tuningChannelId = nil
-        selectedTab = 0  // Switch to Now Playing tab
+        if started { selectedTab = 0 }  // Switch to Now Playing tab
     }
 }

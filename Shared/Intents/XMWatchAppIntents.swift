@@ -89,16 +89,20 @@ struct XMRadioChannelQuery: EntityQuery, EntityStringQuery {
 
     @MainActor
     func entities(matching string: String) async throws -> [XMRadioChannelEntity] {
-        let needle = string.folding(
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return try await suggestedEntities()
+        }
+        let needle = trimmed.folding(
             options: [.caseInsensitive, .diacriticInsensitive],
             locale: .current
         )
         return await XMRadioCatalog.channels()
             .filter { channel in
-                channel.name.folding(
-                    options: [.caseInsensitive, .diacriticInsensitive],
-                    locale: .current
-                ).contains(needle)
+                let displayTitle = "\(channel.name), channel \(channel.number)"
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                return displayTitle.contains(needle)
+                    || "channel \(channel.number)".contains(needle)
                     || channel.number.contains(needle)
                     || channel.category.folding(
                         options: [.caseInsensitive, .diacriticInsensitive],
@@ -327,14 +331,23 @@ struct XMWatchShortcuts: AppShortcutsProvider {
 
 @MainActor
 enum XMRadioCatalog {
-    private static var didPrepare = false
+    private static var configureTask: Task<Void, Never>?
 
     static func channels() async -> [XMChannel] {
         let service = XMRadioService.shared
-        if !didPrepare {
-            didPrepare = true
-            let region = Locale.current.region?.identifier == "CA" ? "CA" : "US"
-            await service.configure(region: region)
+        if !service.isConfigured {
+            if let existing = configureTask {
+                await existing.value
+            } else {
+                let region = UserDefaults.standard.string(forKey: "xm_region")
+                    ?? (Locale.current.region?.identifier == "CA" ? "CA" : "US")
+                let task = Task { @MainActor in
+                    await service.configure(region: region)
+                }
+                configureTask = task
+                await task.value
+                configureTask = nil
+            }
         }
         if service.channels.isEmpty, service.status == .ready {
             _ = await service.loadChannels()
@@ -343,7 +356,7 @@ enum XMRadioCatalog {
     }
 
     static func play(channelID: String) async -> Bool {
-        guard let channel = await channels().first(where: { $0.id == channelID }) else {
+        guard let channel = await channels().first(where: { $0.id == channelID || $0.number == channelID }) else {
             return false
         }
         return await XMRadioService.shared.startPlayback(channel: channel)
@@ -352,6 +365,7 @@ enum XMRadioCatalog {
     static func pause() {
         #if os(watchOS)
         if UserDefaults.standard.string(forKey: "xm_playback_device") == "phone" {
+            PlaybackConnectivity.shared.start(service: XMRadioService.shared)
             PlaybackConnectivity.shared.send(.pause)
             return
         }
@@ -364,6 +378,7 @@ enum XMRadioCatalog {
         #if os(watchOS)
         if UserDefaults.standard.string(forKey: "xm_playback_device") == "phone" {
             let connection = PlaybackConnectivity.shared
+            connection.start(service: XMRadioService.shared)
             guard connection.isReachable else { return false }
             connection.send(.play)
             return true
@@ -374,14 +389,18 @@ enum XMRadioCatalog {
             service.resumePlayback()
             return true
         }
-        _ = await channels()
-        await service.resumeLastChannelIfEnabled()
-        return service.currentChannel != nil
+        let allChannels = await channels()
+        if let lastNumber = UserDefaults.standard.string(forKey: "xm_last_channel"),
+           let channel = allChannels.first(where: { $0.number == lastNumber }) {
+            return await service.startPlayback(channel: channel)
+        }
+        return false
     }
 
     static func next() async {
         #if os(watchOS)
         if UserDefaults.standard.string(forKey: "xm_playback_device") == "phone" {
+            PlaybackConnectivity.shared.start(service: XMRadioService.shared)
             PlaybackConnectivity.shared.send(.next)
             return
         }
@@ -393,6 +412,7 @@ enum XMRadioCatalog {
     static func previous() async {
         #if os(watchOS)
         if UserDefaults.standard.string(forKey: "xm_playback_device") == "phone" {
+            PlaybackConnectivity.shared.start(service: XMRadioService.shared)
             PlaybackConnectivity.shared.send(.previous)
             return
         }

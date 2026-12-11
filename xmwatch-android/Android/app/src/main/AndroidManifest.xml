@@ -11,6 +11,7 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
@@ -48,10 +49,8 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
                 <action android:name="xmwatch.android.action.AUTOMATION" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="xmwatch" android:host="automation" />
             </intent-filter>
         </activity>

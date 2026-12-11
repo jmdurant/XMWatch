@@ -54,6 +54,7 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
     var isUpdatingPlayback: Bool { displayTimer != nil }
     private var lastSentSnapshot: RadioGlassesSnapshot?
     private var sendTask: Task<Void, Never>?
+    private var needsResend = false
 
     var isAvailable: Bool { wearables != nil }
     var canConnect: Bool { isRegistered && !hasConnectionAttempt }
@@ -149,9 +150,9 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
     func unregister() {
         guard let wearables else { return }
         Task {
+            await disconnect()
             do {
                 try await wearables.startUnregistration()
-                await disconnect()
             } catch {
                 report(error, action: "Remove registration")
             }
@@ -281,7 +282,12 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
             try session.start()
         } catch {
             report(error, action: "Connect")
-            stopCurrentSession()
+            if deviceSession?.state == .idle {
+                stopCurrentSession()
+                finishSession()
+            } else {
+                stopCurrentSession()
+            }
         }
     }
 
@@ -336,11 +342,27 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
         let states = session?.stateStream()
         stopCurrentSession()
         if let states {
-            for await state in states {
-                if state == .stopped { break }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    for await state in states {
+                        if state == .stopped { break }
+                    }
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                await group.next()
+                group.cancelAll()
             }
         }
-        if let session, deviceSession === session { await sessionStateTask?.value }
+        if let session, deviceSession === session {
+            if session.state == .stopped {
+                await sessionStateTask?.value
+            }
+            if deviceSession === session {
+                finishSession()
+            }
+        }
     }
 
     private func stopCurrentSession() {
@@ -374,7 +396,9 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
         isDisplayReady = false
         stopDisplayUpdates()
         connectionState = .disconnected
-        statusMessage = "Disconnected. You can connect again when the glasses are ready."
+        statusMessage = isRegistered
+            ? "Disconnected. You can connect again when the glasses are ready."
+            : "Register XMWatch with Meta AI to start."
         // Preserve lastError until the user retries; stopped callbacks must not hide it.
     }
 
@@ -470,18 +494,30 @@ final class MetaGlassesAudioPlayerController: @unchecked Sendable {
         displayTimer = nil
         sendTask?.cancel()
         sendTask = nil
+        needsResend = false
         lastSentSnapshot = nil
     }
 
     private func sendCurrent() {
-        guard let display, isDisplayReady, sendTask == nil else { return }
+        guard let display, isDisplayReady else { return }
+        if sendTask != nil {
+            needsResend = true
+            return
+        }
         let snapshot = playback.glassesSnapshot
         guard snapshot != lastSentSnapshot else { return }
         let attempt = attemptID
+        needsResend = false
         sendTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if !Task.isCancelled, self.attemptID == attempt { self.sendTask = nil }
+                if !Task.isCancelled, self.attemptID == attempt {
+                    self.sendTask = nil
+                    if self.needsResend {
+                        self.needsResend = false
+                        self.sendCurrent()
+                    }
+                }
             }
             guard !Task.isCancelled, self.display === display, isDisplayReady else { return }
             do {

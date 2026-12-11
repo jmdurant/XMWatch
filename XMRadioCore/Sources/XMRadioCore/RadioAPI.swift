@@ -247,6 +247,7 @@ public struct RadioAPI: Sendable {
 public actor RadioClient {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let api: RadioAPI
+    private let ownedSession: URLSession?
     private let transport: Transport
     private let diagnostic: @Sendable (String) -> Void
     private var currentSession: RadioSession?
@@ -259,13 +260,24 @@ public actor RadioClient {
                 transport: Transport? = nil,
                 diagnostic: @escaping @Sendable (String) -> Void = { _ in }) {
         api = RadioAPI(region: region, deviceID: deviceID)
-        let httpSession = session ?? URLSession(configuration: Self.configuration())
-        self.transport = transport ?? { request in
-            let (data, response) = try await httpSession.data(for: request)
-            guard let response = response as? HTTPURLResponse else { throw RadioAPIError.malformedResponse }
-            return (data, response)
+        if let transport {
+            self.ownedSession = nil
+            self.transport = transport
+        } else {
+            let created = session == nil ? URLSession(configuration: Self.configuration()) : nil
+            let httpSession = session ?? created!
+            self.ownedSession = created
+            self.transport = { request in
+                let (data, response) = try await httpSession.data(for: request)
+                guard let response = response as? HTTPURLResponse else { throw RadioAPIError.malformedResponse }
+                return (data, response)
+            }
         }
         self.diagnostic = diagnostic
+    }
+
+    deinit {
+        ownedSession?.invalidateAndCancel()
     }
 
     static func configuration() -> URLSessionConfiguration {
@@ -352,13 +364,30 @@ public actor RadioClient {
         guard json.utf8.count <= 131_072, let data = json.data(using: .utf8) else { throw RadioAPIError.malformedResponse }
         let saved = try JSONDecoder().decode(RadioSavedSession.self, from: data)
         guard saved.version == 1, saved.region == api.region, saved.deviceID == api.deviceID else { throw RadioAPIError.malformedResponse }
-        previewGeneration = UUID()
-        cookies = try RadioCookieJar(snapshot: saved.cookies, region: api.region)
-        currentSession = try await perform(stage: .session, request: api.sessionRequest()) { data, response in
-            try RadioAPI.session(data: data, status: response.statusCode)
+        let candidateCookies = try RadioCookieJar(snapshot: saved.cookies, region: api.region)
+        let previousCookies = cookies
+        let previousSession = currentSession
+        let previousAccount = signedInAccount
+        let previousGeneration = previewGeneration
+        let generation = UUID()
+        previewGeneration = generation
+        cookies = candidateCookies
+        do {
+            let validatedSession = try await perform(stage: .session, request: api.sessionRequest(), generation: generation) { data, response in
+                try RadioAPI.session(data: data, status: response.statusCode)
+            }
+            currentSession = validatedSession
+            signedInAccount = saved.account
+            return saved.account
+        } catch {
+            if previewGeneration == generation {
+                cookies = previousCookies
+                currentSession = previousSession
+                signedInAccount = previousAccount
+                previewGeneration = previousGeneration
+            }
+            throw error
         }
-        signedInAccount = saved.account
-        return saved.account
     }
 
     private func perform<T: Sendable>(stage: RadioRequestStage, request: URLRequest, generation: UUID? = nil,

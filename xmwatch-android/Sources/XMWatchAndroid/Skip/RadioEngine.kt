@@ -40,7 +40,12 @@ class RadioEngine private constructor(private val context: Context) {
             }
             override fun onPlayWhenReadyChanged(wants: Boolean, reason: Int) {
                 if (!wants && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) noteInterruption("pause")
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG)) {
+                    noteInterruption("pause")
+                } else if (wants && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                    commandHandler?.invoke("resume")
+                }
             }
             override fun onPlaybackStateChanged(state: Int) { Log.i("XMRadioPlayback", "state=$state playing=${player.isPlaying}") }
         })
@@ -48,7 +53,10 @@ class RadioEngine private constructor(private val context: Context) {
     fun begin(): Boolean = try {
         revision++; preparing = true; failure = ""; activePlan = null
         player.stop(); player.clearMediaItems()
-        ContextCompat.startForegroundService(context, Intent().setClassName(context, "xmwatch.android.RadioPlaybackService").setAction("xmwatch.PREPARE"))
+        ContextCompat.startForegroundService(context, Intent()
+            .setClassName(context, "xmwatch.android.RadioPlaybackService")
+            .setAction("xmwatch.PREPARE")
+            .putExtra(EXTRA_INTERNAL_TOKEN, internalToken))
         true
     } catch (_: Exception) { preparing = false; failure = "Open XMWatch and try playback again."; false }
     fun load(json: String, id: String, title: String, category: String, art: String, play: Boolean = true): Boolean = try {
@@ -86,15 +94,18 @@ class RadioEngine private constructor(private val context: Context) {
     }
     fun pause() {
         RadioControllerPreparation.cancel()
-        revision++; preparing = false; player.pause()
+        revision++; preparing = false; failure = ""; player.pause()
         if (player.playbackState == Player.STATE_IDLE) {
             context.stopService(Intent().setClassName(context, "xmwatch.android.RadioPlaybackService"))
         }
     }
-    fun resume() { if (player.mediaItemCount > 0) player.play() }
+    fun resume() {
+        failure = ""
+        if (player.mediaItemCount > 0) player.play()
+    }
     fun stop() {
         RadioControllerPreparation.cancel()
-        revision++; preparing = false; activePlan = null; player.stop(); player.clearMediaItems()
+        revision++; preparing = false; failure = ""; activePlan = null; player.stop(); player.clearMediaItems()
         context.stopService(Intent().setClassName(context, "xmwatch.android.RadioPlaybackService"))
     }
     fun snapshot(): String = JSONObject().put("playing", player.isPlaying).put("wantsPlayback", player.playWhenReady)
@@ -105,7 +116,12 @@ class RadioEngine private constructor(private val context: Context) {
         .put("position", player.currentPosition / 1000.0).put("error", failure)
         .put("renderedBuffers", player.audioDecoderCounters?.renderedOutputBufferCount ?: 0).toString()
     companion object {
+        const val EXTRA_INTERNAL_TOKEN = "xmwatch.INTERNAL_TOKEN"
+        val internalToken: String = java.util.UUID.randomUUID().toString()
+        @Volatile
         private var instance: RadioEngine? = null
-        fun get(context: Context): RadioEngine = instance ?: RadioEngine(context.applicationContext).also { instance = it }
+        fun get(context: Context): RadioEngine = instance ?: synchronized(this) {
+            instance ?: RadioEngine(context.applicationContext).also { instance = it }
+        }
     }
 }

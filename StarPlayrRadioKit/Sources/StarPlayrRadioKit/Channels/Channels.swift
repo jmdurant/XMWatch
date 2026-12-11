@@ -2,6 +2,21 @@ import Foundation
 
 public typealias ChannelsTuple = (success: Bool, message: String, data: Dictionary<String, Any>, categories: Array<String> )
 
+public func normalizedSiriusXMImageURL(_ raw: String) -> String {
+    guard !raw.isEmpty, var components = URLComponents(string: raw),
+          let host = components.host?.lowercased(),
+          host == "siriusxm.com" || host.hasSuffix(".siriusxm.com") else {
+        return raw
+    }
+    if components.scheme?.lowercased() == "http" {
+        components.scheme = "https"
+        if host == "pri.art.prod.streaming.siriusxm.com" || host == "sec.art.prod.streaming.siriusxm.com" {
+            components.host = "albumart.siriusxm.com"
+        }
+    }
+    return components.string ?? raw
+}
+
 public func Channels() -> (request: [String : [String : [[String : Any]]]], endpoint: String, method: String) {
     let endpoint = "https://\(playerDomain)/rest/v4/experience/modules/get?type=2"
     let method = "channels"
@@ -28,7 +43,7 @@ public func processChannels(result: PostReturnTuple) -> (success: Bool, message:
         
         if let r = result.value(forKeyPath: "ModuleListResponse.moduleList.modules"),
            let m = r as? NSArray,
-           let o = m[0] as? NSDictionary,
+           let o = m.firstObject as? NSDictionary,
            let d = o.value( forKeyPath: "moduleResponse.contentData.channelListing.channels") as? NSArray {
             
             var ChannelDict : Dictionary = Dictionary<String, Any>()
@@ -164,7 +179,7 @@ public func processChannels(result: PostReturnTuple) -> (success: Bool, message:
                                     
                                     if height == 720 && name == "color channel logo (on dark)" {
                                         if let mi = g["url"] as? String {
-                                            mediumImage = mi
+                                            mediumImage = normalizedSiriusXMImageURL(mi)
                                             break
                                         }
                                     }

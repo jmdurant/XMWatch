@@ -14,22 +14,16 @@ struct AudioRoutePicker: UIViewRepresentable {
 struct PlayerView: View {
     @Environment(XMRadioService.self) private var radioService
     @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedResourceUsage
-    @State private var isCompact = true
 
     var body: some View {
         Group {
             if let channel = radioService.currentChannel {
                 GeometryReader { geo in
-                    let compact = geo.size.width < 600
-                    Group {
-                        if compact {
-                            portraitLayout(channel: channel)
-                        } else {
-                            landscapeLayout(channel: channel)
-                        }
+                    if geo.size.width < 600 {
+                        portraitLayout(channel: channel)
+                    } else {
+                        landscapeLayout(channel: channel)
                     }
-                    .onAppear { isCompact = compact }
-                    .onChange(of: compact) { _, val in isCompact = val }
                 }
             } else {
                 ContentUnavailableView {
@@ -171,6 +165,7 @@ struct PlayerView: View {
                 Image(systemName: "backward.fill")
                     .font(.title2)
             }
+            .accessibilityLabel("Previous Channel")
 
             Button {
                 radioService.togglePlayback()
@@ -178,6 +173,7 @@ struct PlayerView: View {
                 Image(systemName: !radioService.userWantsPlayback ? "play.circle.fill" : "pause.circle.fill")
                     .font(.system(size: 56))
             }
+            .accessibilityLabel(!radioService.userWantsPlayback ? "Play" : "Pause")
 
             Button {
                 Task { await radioService.nextChannel() }
@@ -185,6 +181,7 @@ struct PlayerView: View {
                 Image(systemName: "forward.fill")
                     .font(.title2)
             }
+            .accessibilityLabel("Next Channel")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)

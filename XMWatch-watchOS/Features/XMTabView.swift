@@ -65,8 +65,8 @@ struct XMTabView: View {
                 case .settings:
                     XMSettingsView()
                 case .watchPlayer:
-                    XMPlayerView(onControlPhone: { path.append(.phonePlayer) },
-                                 onChooseChannel: { path.append(.channels) })
+                    XMPlayerView(onControlPhone: showPhonePlayer,
+                                 onChooseChannel: showChannels)
                 case .phonePlayer:
                     PhonePlayerView(onWatchPlayer: showWatchPlayer)
                 case .signIn:
@@ -80,7 +80,11 @@ struct XMTabView: View {
             await radioService.resumeOnceAfterConfiguration()
         }
         .onChange(of: radioService.status) { _, status in
-            if status == .ready, path.last == .signIn { path.removeLast() }
+            if status == .ready, path.last == .signIn {
+                path.removeLast()
+            } else if status == .signedOut, path.last != .phonePlayer {
+                path.removeAll()
+            }
         }
         .onChange(of: path.last) { _, route in
             switch route {
@@ -97,7 +101,27 @@ struct XMTabView: View {
 
     private func showWatchPlayer() {
         UserDefaults.standard.set("watch", forKey: "xm_playback_device")
-        if path.last == .phonePlayer { path.removeLast() }
-        if path.last != .watchPlayer { path.append(.watchPlayer) }
+        if let idx = path.lastIndex(of: .watchPlayer) {
+            path.removeSubrange((idx + 1)...)
+        } else {
+            if path.last == .phonePlayer { path.removeLast() }
+            path.append(.watchPlayer)
+        }
+    }
+
+    private func showChannels() {
+        if let idx = path.lastIndex(of: .channels) {
+            path.removeSubrange((idx + 1)...)
+        } else {
+            path.append(.channels)
+        }
+    }
+
+    private func showPhonePlayer() {
+        if let idx = path.lastIndex(of: .phonePlayer) {
+            path.removeSubrange((idx + 1)...)
+        } else {
+            path.append(.phonePlayer)
+        }
     }
 }

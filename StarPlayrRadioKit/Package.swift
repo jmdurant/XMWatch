@@ -6,22 +6,21 @@ import PackageDescription
 let package = Package(
     name: "StarPlayrRadioKit",
     platforms: [
-           .macOS(.v12),
-           .iOS(.v15),
-           .watchOS("26.0")
-       ],
+        .macOS(.v12),
+        .iOS(.v15),
+        .watchOS("26.0")
+    ],
     products: [
         .library(
             name: "StarPlayrRadioKit",
-            targets: ["StarPlayrRadioKit"]),
+            targets: ["StarPlayrRadioKit"]
+        ),
     ],
-    dependencies: [
-        .package(url: "https://github.com/StarPlayrX/SwifterLite", branch: "mustang")
-    ],
+    dependencies: [],
     targets: [
         .target(
             name: "StarPlayrRadioKit",
-            dependencies: [.product(name: "SwifterLite", package: "SwifterLite")]
+            dependencies: []
         ),
     ]
 )

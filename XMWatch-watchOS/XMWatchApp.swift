@@ -10,6 +10,7 @@ struct XMWatchApp: App {
         UserDefaults.standard.register(defaults: [
             "xm_resume_last_channel": true
         ])
+        PlaybackConnectivity.shared.start(service: XMRadioService.shared)
     }
 
     var body: some Scene {
@@ -17,9 +18,17 @@ struct XMWatchApp: App {
             XMContentView()
                 .environment(radioService)
                 .task {
-                    PlaybackConnectivity.shared.start(service: radioService)
-                    let region = Locale.current.region?.identifier == "CA" ? "CA" : "US"
+                    let region = UserDefaults.standard.string(forKey: "xm_region")
+                        ?? (Locale.current.region?.identifier == "CA" ? "CA" : "US")
                     await radioService.configure(region: region)
+                    XMWatchShortcuts.updateAppShortcutParameters()
+                }
+                .onOpenURL { url in
+                    Task {
+                        if let channelID = XMRadioCatalog.channelID(from: url) {
+                            _ = await XMRadioCatalog.play(channelID: channelID)
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {

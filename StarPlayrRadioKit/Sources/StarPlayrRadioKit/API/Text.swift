@@ -14,14 +14,17 @@ public func TextSync(endpoint: String, TextHandler: @escaping TextHandler) {
     urlReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     
     let task = URLSession.shared.dataTask(with: urlReq ) { ( data, _, _ ) in
-        
+        defer { semaphore.signal() }
+
         guard
             let d = data,
             let text = String(data: d, encoding: .utf8)
-            else { TextHandler("error2"); return }
-        
+        else {
+            TextHandler("error2")
+            return
+        }
+
         TextHandler(text)
-        semaphore.signal()
     }
     
     task.resume()

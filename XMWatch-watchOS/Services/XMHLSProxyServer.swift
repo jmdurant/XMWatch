@@ -6,8 +6,12 @@ import StarPlayrRadioKit
 final class XMHLSProxyServer {
     static let shared = XMHLSProxyServer()
 
+    private static let headerTerminator = Data("\r\n\r\n".utf8)
+    private static let maxHeaderBytes = 65536
+
     private var listener: NWListener?
     private var activeConnections: [NWConnection] = []
+    private var activeTasks: [UUID: Task<Void, Never>] = [:]
     private let queue = DispatchQueue(label: "com.xmwatch.hlsproxy")
     private(set) var port: UInt16 = 0
 
@@ -21,7 +25,9 @@ final class XMHLSProxyServer {
 
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        let nwListener = try NWListener(using: parameters, on: .any)
+        // Bind strictly to loopback so AES-128 keys and authenticated proxy routes are never exposed on LAN.
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let nwListener = try NWListener(using: parameters)
 
         nwListener.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
@@ -30,10 +36,10 @@ final class XMHLSProxyServer {
                 case .ready:
                     if let assignedPort = nwListener.port?.rawValue {
                         self.port = assignedPort
-                        writeDebug("[XMHLSProxy] listening on localhost:\(assignedPort)")
+                        writeDebug("[XMHLSProxy] listening on 127.0.0.1:\(assignedPort)")
                     }
                 case .failed(let error):
-                    writeDebug("[XMHLSProxy] listener failed: \(error)")
+                    writeDebug("[XMHLSProxy] listener failed: \(error.localizedDescription)")
                     self.stop()
                 default:
                     break
@@ -66,6 +72,8 @@ final class XMHLSProxyServer {
     }
 
     func stop() {
+        for task in activeTasks.values { task.cancel() }
+        activeTasks.removeAll()
         for connection in activeConnections { connection.cancel() }
         activeConnections.removeAll()
         listener?.stateUpdateHandler = nil
@@ -82,31 +90,55 @@ final class XMHLSProxyServer {
         activeConnections.append(connection)
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
-            if case .failed = state, let connection {
-                Task { @MainActor in self?.removeConnection(connection) }
+            switch state {
+            case .failed, .cancelled:
+                if let connection {
+                    Task { @MainActor in self?.removeConnection(connection) }
+                }
+            default:
+                break
             }
         }
 
         connection.start(queue: queue)
-        receiveRequest(from: connection)
+        receiveRequest(from: connection, buffer: Data())
     }
 
-    private func receiveRequest(from connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, error in
+    private func receiveRequest(from connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
             Task { @MainActor in
-                guard let self, let data, error == nil else {
+                guard let self else {
                     connection.cancel()
-                    self?.removeConnection(connection)
+                    return
+                }
+                if error != nil {
+                    connection.cancel()
+                    self.removeConnection(connection)
                     return
                 }
 
-                guard let request = self.parseHTTPRequest(data) else {
-                    self.sendErrorResponse(status: 400, message: "Bad Request", to: connection)
+                var accumulated = buffer
+                if let data {
+                    accumulated.append(data)
+                }
+
+                if accumulated.count > Self.maxHeaderBytes {
+                    self.sendErrorResponse(status: 431, message: "Request Header Fields Too Large", to: connection)
                     return
                 }
 
-                writeDebug("[XMHLSProxy] \(request.method) \(request.path)")
-                self.routeRequest(request, to: connection)
+                if accumulated.range(of: Self.headerTerminator) != nil || isComplete {
+                    guard !accumulated.isEmpty, let request = self.parseHTTPRequest(accumulated) else {
+                        self.sendErrorResponse(status: 400, message: "Bad Request", to: connection)
+                        return
+                    }
+                    let loggedPath = request.path.split(separator: "?").first.map(String.init) ?? request.path
+                    writeDebug("[XMHLSProxy] \(request.method) \(loggedPath)")
+                    self.routeRequest(request, to: connection)
+                    return
+                }
+
+                self.receiveRequest(from: connection, buffer: accumulated)
             }
         }
     }
@@ -125,46 +157,67 @@ final class XMHLSProxyServer {
         let parts = requestLine.split(separator: " ", maxSplits: 2)
         guard parts.count >= 2 else { return nil }
 
-        let method = String(parts[0])
-        let path = String(parts[1])
+        let method = String(parts[0]).uppercased()
+        let rawPath = String(parts[1])
+        let cleanPath = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawPath
 
         var headers: [String: String] = [:]
         for i in 1..<lines.count {
             let line = lines[i]
             if line.isEmpty { break }
             if let colonIndex = line.firstIndex(of: ":") {
-                let key = String(line[line.startIndex..<colonIndex]).trimmingCharacters(in: .whitespaces)
+                let key = String(line[line.startIndex..<colonIndex]).trimmingCharacters(in: .whitespaces).lowercased()
                 let value = String(line[line.index(after: colonIndex)...]).trimmingCharacters(in: .whitespaces)
                 headers[key] = value
             }
         }
 
-        return HTTPRequest(method: method, path: path, headers: headers)
+        return HTTPRequest(method: method, path: cleanPath, headers: headers)
     }
 
     // MARK: - SiriusXM Route Handling
 
     private func routeRequest(_ request: HTTPRequest, to connection: NWConnection) {
         let path = request.path
+        let isHead = request.method == "HEAD"
 
         if path.hasSuffix(".m3u8") {
-            handlePlaylistRequest(path: path, to: connection)
+            handlePlaylistRequest(path: path, isHead: isHead, to: connection)
         } else if path.hasPrefix("/aac/") {
-            handleAudioRequest(path: path, to: connection)
+            handleAudioRequest(path: path, rangeHeader: request.headers["range"], isHead: isHead, to: connection)
         } else if path == "/key" {
-            handleKeyRequest(to: connection)
+            handleKeyRequest(isHead: isHead, to: connection)
         } else {
             sendErrorResponse(status: 404, message: "Not Found", to: connection)
         }
     }
 
+    private func trackTask(_ operation: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { self?.activeTasks.removeValue(forKey: id) }
+            await operation()
+        }
+        activeTasks[id] = task
+    }
+
+    private func makeUpstreamRequest(url: URL, rangeHeader: String? = nil) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 15
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let rangeHeader {
+            req.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+        return req
+    }
+
     // MARK: - Playlist Route (/{channelNumber}.m3u8)
 
-    private func handlePlaylistRequest(path: String, to connection: NWConnection) {
-        Task { [weak self] in
+    private func handlePlaylistRequest(path: String, isHead: Bool, to connection: NWConnection) {
+        trackTask { [weak self] in
             guard let self else { return }
 
-            // Extract channel number from path like "/2.m3u8"
             let filename = (path as NSString).lastPathComponent
             let channelNumber = filename.replacingOccurrences(of: ".m3u8", with: "")
 
@@ -179,26 +232,32 @@ final class XMHLSProxyServer {
                 return
             }
 
-            // Ensure current channel is set
             userX.channel = channelId
 
-            // All refreshes share the service's successful-refresh timestamp and task.
-            guard await XMRadioService.shared.refreshTokenIfNeeded() else {
+            guard await XMRadioService.shared.refreshTokenIfNeeded(), !Task.isCancelled else {
                 self.sendErrorResponse(status: 503, message: "Session unavailable", to: connection)
                 return
             }
 
-            // Get the playlist URL from StarPlayrRadioKit
-            let source = Playlist(channelid: channelId)
+            guard self.isRunning, self.port != 0, XMRadioService.shared.currentChannel?.id == channelId else {
+                self.sendErrorResponse(status: 410, message: "Channel changed", to: connection)
+                return
+            }
 
-            // Fetch the m3u8 content using async URLSession
+            let rate = XMStreamRate.current
+            let source = Playlist(channelid: channelId, rate: rate)
             guard let url = URL(string: source) else {
                 self.sendErrorResponse(status: 502, message: "Bad playlist URL", to: connection)
                 return
             }
 
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                let (data, response) = try await URLSession.shared.data(for: self.makeUpstreamRequest(url: url))
+                guard !Task.isCancelled, self.isRunning, self.port != 0,
+                      XMRadioService.shared.currentChannel?.id == channelId else {
+                    self.sendErrorResponse(status: 410, message: "Channel changed", to: connection)
+                    return
+                }
                 guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
@@ -210,41 +269,94 @@ final class XMHLSProxyServer {
 
                 writeDebug("[XMHLSProxy] playlist fetched, \(playlistText.count) bytes for ch \(channelNumber)")
 
-                // Rewrite the m3u8 to route through our proxy
-                let rewritten = self.rewriteM3U8(playlistText, channelId: channelId)
-                writeDebug("[XMHLSProxy] rewritten m3u8:\n\(rewritten.prefix(500))")
-
+                let rewritten = self.rewriteM3U8(playlistText, channelId: channelId, rate: rate)
                 if let body = rewritten.data(using: .utf8) {
-                    self.sendResponse(status: 200, contentType: "application/vnd.apple.mpegurl", body: body, to: connection)
+                    self.sendResponse(
+                        status: 200,
+                        contentType: "application/vnd.apple.mpegurl",
+                        body: body,
+                        isHead: isHead,
+                        to: connection
+                    )
                 } else {
                     self.sendErrorResponse(status: 500, message: "Failed to encode playlist", to: connection)
                 }
             } catch {
-                writeDebug("[XMHLSProxy] playlist fetch error: \(error)")
+                let code = (error as NSError).code
+                writeDebug("[XMHLSProxy] playlist fetch error code=\(code)")
                 self.sendErrorResponse(status: 502, message: "Fetch failed", to: connection)
             }
         }
     }
 
-    // MARK: - Audio Route (/aac/{segment})
+    // MARK: - Audio Route (/aac/{channelId}/{segment} or legacy /aac/{segment})
 
-    private func handleAudioRequest(path: String, to connection: NWConnection) {
-        Task { [weak self] in
+    private func handleAudioRequest(path: String, rangeHeader: String?, isHead: Bool, to connection: NWConnection) {
+        trackTask { [weak self] in
             guard let self else { return }
 
-            // Extract segment name from /aac/{segment}
-            let segment = String(path.dropFirst("/aac/".count))
+            let remainder = String(path.dropFirst("/aac/".count))
+            guard !remainder.isEmpty,
+                  !remainder.contains(".."),
+                  !remainder.contains("\\"),
+                  !remainder.contains("?"),
+                  !remainder.contains("#"),
+                  !remainder.hasPrefix("/") else {
+                self.sendErrorResponse(status: 400, message: "Invalid segment path", to: connection)
+                return
+            }
 
-            let endpoint = AudioX(data: segment, channelId: userX.channel)
+            let channelId: String
+            let segment: String
+            let rate: XMStreamRate
+            let components = remainder.components(separatedBy: "/")
+            switch components.count {
+            case 3:
+                guard let playlistRate = XMStreamRate(rawValue: components[1]) else {
+                    self.sendErrorResponse(status: 400, message: "Invalid segment rate", to: connection)
+                    return
+                }
+                channelId = components[0]
+                rate = playlistRate
+                segment = components[2]
+            case 2:
+                channelId = components[0]
+                rate = .current
+                segment = components[1]
+            case 1:
+                channelId = userX.channel
+                rate = .current
+                segment = remainder
+            default:
+                self.sendErrorResponse(status: 400, message: "Invalid segment path", to: connection)
+                return
+            }
+            guard !channelId.isEmpty, !segment.isEmpty else {
+                self.sendErrorResponse(status: 400, message: "Invalid segment path", to: connection)
+                return
+            }
 
+            guard XMRadioService.shared.currentChannel?.id == channelId else {
+                self.sendErrorResponse(status: 410, message: "Channel changed", to: connection)
+                return
+            }
+
+            let endpoint = AudioX(data: segment, channelId: channelId, rate: rate)
             guard let url = URL(string: endpoint) else {
                 self.sendErrorResponse(status: 502, message: "Bad audio URL", to: connection)
                 return
             }
 
             do {
-                let (audioData, response) = try await URLSession.shared.data(from: url)
-                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                let (audioData, response) = try await URLSession.shared.data(
+                    for: self.makeUpstreamRequest(url: url, rangeHeader: rangeHeader)
+                )
+                guard !Task.isCancelled, self.isRunning else {
+                    connection.cancel()
+                    self.removeConnection(connection)
+                    return
+                }
+                guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
 
@@ -254,10 +366,18 @@ final class XMHLSProxyServer {
                     return
                 }
 
-                writeDebug("[XMHLSProxy] audio segment \(segment): \(audioData.count) bytes")
-                self.sendResponse(status: 200, contentType: "audio/aac", body: audioData, to: connection)
+                self.sendResponse(
+                    status: httpResponse.statusCode,
+                    contentType: "audio/aac",
+                    contentRange: httpResponse.value(forHTTPHeaderField: "Content-Range"),
+                    acceptRanges: httpResponse.value(forHTTPHeaderField: "Accept-Ranges"),
+                    body: audioData,
+                    isHead: isHead,
+                    to: connection
+                )
             } catch {
-                writeDebug("[XMHLSProxy] audio fetch error: \(error)")
+                let code = (error as NSError).code
+                writeDebug("[XMHLSProxy] audio fetch error code=\(code)")
                 self.sendErrorResponse(status: 502, message: "Fetch failed", to: connection)
             }
         }
@@ -265,60 +385,63 @@ final class XMHLSProxyServer {
 
     // MARK: - Key Route (/key)
 
-    private func handleKeyRequest(to connection: NWConnection) {
-        writeDebug("[XMHLSProxy] key request, userX.key length=\(userX.key.count)")
-        guard let data = Data(base64Encoded: userX.key) else {
-            writeDebug("[XMHLSProxy] key decode FAILED")
+    private func handleKeyRequest(isHead: Bool, to connection: NWConnection) {
+        guard let data = Data(base64Encoded: userX.key), data.count == 16 else {
+            writeDebug("[XMHLSProxy] key decode FAILED or invalid length")
             sendErrorResponse(status: 404, message: "No key available", to: connection)
             return
         }
 
-        writeDebug("[XMHLSProxy] serving key: \(data.count) bytes")
-        sendResponse(status: 200, contentType: "application/octet-stream", body: data, to: connection)
+        sendResponse(status: 200, contentType: "application/octet-stream", body: data, isHead: isHead, to: connection)
     }
 
     // MARK: - M3U8 Rewriting
 
-    private func rewriteM3U8(_ content: String, channelId: String) -> String {
-        var playlist = content
-
-        // Rewrite key path to our proxy
-        playlist = playlist.replacingOccurrences(of: "key/1", with: "/key")
-
-        // Prefix AAC segment filenames with /aac/
-        playlist = playlist.replacingOccurrences(of: channelId, with: "/aac/" + channelId)
-
-        // Keep original segment durations — don't rewrite EXTINF values
-
-        // Rewrite any remaining absolute URLs to go through localhost
-        let lines = playlist.components(separatedBy: "\n")
+    private func rewriteM3U8(_ content: String, channelId: String, rate: XMStreamRate) -> String {
+        let lines = content.components(separatedBy: "\n")
         var result: [String] = []
+        result.reserveCapacity(lines.count)
 
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            // Rewrite absolute HTTPS URLs
-            if !trimmed.hasPrefix("#") && !trimmed.isEmpty && trimmed.hasPrefix("http") {
-                // This shouldn't happen after the replacements above, but as a safety net
-                // extract just the path portion
-                if let url = URL(string: trimmed) {
-                    let localPath = url.path
-                    result.append("http://127.0.0.1:\(port)\(localPath)")
-                    continue
-                }
-            }
-
-            // Rewrite URI= attributes in EXT tags
-            if trimmed.hasPrefix("#") && trimmed.contains("URI=\"http") {
-                let rewritten = rewriteURIAttributes(in: line)
-                result.append(rewritten)
+            if trimmed.isEmpty {
+                result.append(line)
                 continue
             }
 
-            result.append(line)
+            if trimmed.hasPrefix("#") {
+                if trimmed.hasPrefix("#EXT-X-KEY") {
+                    result.append(rewriteKeyTagURI(in: line))
+                } else if trimmed.contains("URI=\"http") {
+                    result.append(rewriteURIAttributes(in: line))
+                } else {
+                    result.append(line)
+                }
+                continue
+            }
+
+            // Media segment URI line
+            if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"), let url = URL(string: trimmed) {
+                let segName = url.lastPathComponent
+                result.append("http://127.0.0.1:\(port)/aac/\(channelId)/\(rate.rawValue)/\(segName)")
+            } else {
+                let cleanSegment = (trimmed as NSString).lastPathComponent
+                result.append("/aac/\(channelId)/\(rate.rawValue)/\(cleanSegment)")
+            }
         }
 
         return result.joined(separator: "\n")
+    }
+
+    private func rewriteKeyTagURI(in line: String) -> String {
+        let pattern = "URI=\"([^\"]+)\""
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return line }
+        let range = NSRange(location: 0, length: (line as NSString).length)
+        return regex.stringByReplacingMatches(
+            in: line,
+            range: range,
+            withTemplate: "URI=\"/key\""
+        )
     }
 
     private func rewriteURIAttributes(in line: String) -> String {
@@ -347,10 +470,24 @@ final class XMHLSProxyServer {
 
     // MARK: - HTTP Response Helpers
 
-    private func sendResponse(status: Int, contentType: String, body: Data, to connection: NWConnection) {
+    private func sendResponse(
+        status: Int,
+        contentType: String,
+        contentRange: String? = nil,
+        acceptRanges: String? = nil,
+        body: Data,
+        isHead: Bool = false,
+        to connection: NWConnection
+    ) {
         let statusText = HTTPURLResponse.localizedString(forStatusCode: status)
         var header = "HTTP/1.1 \(status) \(statusText)\r\n"
         header += "Content-Type: \(contentType)\r\n"
+        if let contentRange {
+            header += "Content-Range: \(contentRange)\r\n"
+        }
+        if let acceptRanges {
+            header += "Accept-Ranges: \(acceptRanges)\r\n"
+        }
         header += "Content-Length: \(body.count)\r\n"
         header += "Connection: close\r\n"
         header += "\r\n"
@@ -362,12 +499,20 @@ final class XMHLSProxyServer {
         }
 
         var fullResponse = headerData
-        fullResponse.append(body)
+        if !isHead {
+            fullResponse.append(body)
+        }
 
-        connection.send(content: fullResponse, completion: .contentProcessed { [weak self] _ in
-            connection.cancel()
-            Task { @MainActor in self?.removeConnection(connection) }
-        })
+        connection.send(
+            content: fullResponse,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { [weak self] _ in
+                Task { @MainActor in
+                    self?.removeConnection(connection)
+                }
+            }
+        )
     }
 
     private func sendErrorResponse(status: Int, message: String, to connection: NWConnection) {
@@ -378,5 +523,4 @@ final class XMHLSProxyServer {
     private func removeConnection(_ connection: NWConnection) {
         activeConnections.removeAll { $0 === connection }
     }
-
 }

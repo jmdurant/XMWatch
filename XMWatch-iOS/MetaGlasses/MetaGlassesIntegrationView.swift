@@ -83,6 +83,7 @@ struct MetaGlassesIntegrationView: View {
                 } label: {
                     Label("Remove Meta Registration", systemImage: "trash")
                 }
+                .disabled(!controller.isRegistered)
             }
         }
         .disabled(!controller.isAvailable)

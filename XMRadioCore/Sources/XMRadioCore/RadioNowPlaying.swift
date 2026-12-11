@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -40,7 +41,7 @@ extension RadioAPI {
         let markers = lists.first(where: { $0["layer"] as? String == "cut" })?["markers"] as? [[String: Any]] ?? []
         let formatter = ISO8601DateFormatter()
         func date(_ value: Any?) -> Date? {
-            if let value = value as? NSNumber, value.doubleValue.isFinite {
+            if let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite {
                 let time = value.doubleValue
                 return Date(timeIntervalSince1970: time > 100_000_000_000 ? time / 1000 : time)
             }
@@ -53,7 +54,15 @@ extension RadioAPI {
         }
         let dated = markers.compactMap { marker -> ([String: Any], Date, Double)? in
             let timestamp = marker["timestamp"] as? [String: Any]
-            guard let start = date(timestamp?["absolute"]), let duration = marker["duration"] as? Double,
+            let duration: Double
+            if marker["duration"] == nil || marker["duration"] is NSNull {
+                duration = 0
+            } else if let number = marker["duration"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                duration = number.doubleValue
+            } else {
+                return nil
+            }
+            guard let start = date(timestamp?["absolute"]),
                   duration.isFinite, duration >= 0 else { return nil }
             return (marker, start, duration)
         }
@@ -65,22 +74,30 @@ extension RadioAPI {
             let end = candidate.2 > 0 ? candidate.1.addingTimeInterval(candidate.2) : (next ?? .distantFuture)
             return audibleDate < end
         }.max { $0.1 < $1.1 }
-        let cut = active?.0["cut"] as? [String: Any]
         func text(_ value: Any?) -> String? {
             guard let value = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
         }
+        let rawCut = active?.0["cut"] as? [String: Any]
+        let cutKind = (rawCut?["cutContentType"] as? String)?.lowercased() ?? ""
+        let isPromoOrAd = rawCut?["memberOfSpotBlock"] as? Bool == true
+            || rawCut?["firstCutOfSpotBlock"] as? Bool == true
+            || text(rawCut?["spotBlockId"]) != nil
+            || ["link", "exp", "promo", "advertisement", "commercial", "ad"].contains(cutKind)
+        let cut = isPromoOrAd ? nil : rawCut
         let artists = cut?["artists"] as? [[String: Any]]
         let album = cut?["album"] as? [String: Any]
         let arts = album?["creativeArts"] as? [[String: Any]] ?? []
         let art = arts.last(where: { ($0["size"] as? String) == "MEDIUM" }) ?? arts.first
         let address = text(art?["relativeUrl"]) ?? text(art?["url"])
-        let artwork = address.flatMap { URL(string: $0.replacingOccurrences(of: "%Album_Art%", with: "https://albumart.siriusxm.com")) }
+        let artwork = address.flatMap {
+            RadioAPI.channelArtworkURL($0.replacingOccurrences(of: "%Album_Art%", with: "https://albumart.siriusxm.com"))
+        }
         var boundaries = dated.map { $0.1 }.filter { $0 > audibleDate }
         if let active, active.2 > 0 { boundaries.append(active.1.addingTimeInterval(active.2)) }
         let next = boundaries.min()?.timeIntervalSince(audibleDate) ?? 8
         return RadioNowPlaying(title: text(cut?["title"]), artist: text(artists?.first?["name"]),
-            artworkURL: artwork?.scheme == "https" ? artwork : nil,
+            artworkURL: artwork,
             nextPollSeconds: active == nil ? 2 : min(8, max(1, next)))
     }
 }

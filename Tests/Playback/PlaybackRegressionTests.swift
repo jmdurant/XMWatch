@@ -38,6 +38,29 @@ final class PlaybackRegressionTests: XCTestCase {
         ]]]]]]]
     }
 
+    func testPlaylistAndSegmentsKeepTheSelectedRateAfterRouteChange() throws {
+        let suite = "XMWatchRateTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let oldSources = hls_sources
+        let oldKey = userX.keyurl
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            hls_sources = oldSources
+            userX.keyurl = oldKey
+        }
+        hls_sources = ["Live_Primary_HLS": "https://primary.example", "Live_Secondary_HLS": "https://secondary.example"]
+        userX.keyurl = "%Live_Primary_HLS%/AAC_Data/test/HLS_test_32k_v3/key/1"
+        let wifi = XMStreamRate.preferred(cellular: false, defaults: defaults)
+        XCTAssertEqual(wifi, .high)
+        XCTAssertEqual(XMStreamRate.preferred(cellular: true, defaults: defaults), .standard)
+        XCTAssertTrue(Playlist(channelid: "test", rate: wifi).contains("test_256k_medium_v3.m3u8"))
+        defaults.set("64k", forKey: "xm_wifi_stream_rate")
+        defaults.set("256k", forKey: "xm_cellular_stream_rate")
+        XCTAssertEqual(XMStreamRate.preferred(cellular: false, defaults: defaults), .standard)
+        XCTAssertEqual(XMStreamRate.preferred(cellular: true, defaults: defaults), .high)
+        XCTAssertTrue(AudioX(data: "segment.aac", channelId: "test", rate: wifi).contains("/HLS_test_256k_v3/segment.aac"))
+    }
+
     func testPauseDuringTuneNeverInstallsPlayer() async {
         let received = expectation(description: "session request started")
         ControlledURLProtocol.handler = { _ in received.fulfill() }

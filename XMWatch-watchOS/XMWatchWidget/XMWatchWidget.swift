@@ -29,12 +29,9 @@ struct XMWatchWidgetEntryView: View {
     var body: some View {
         switch widgetFamily {
         case .accessoryCircular:
-            ZStack {
-                AccessoryWidgetBackground()
-                Image(systemName: "radio")
-                    .font(.title2)
-                    .widgetAccentable()
-            }
+            Image(systemName: "radio")
+                .font(.title2)
+                .widgetAccentable()
 
         case .accessoryRectangular:
             HStack {
@@ -53,7 +50,9 @@ struct XMWatchWidgetEntryView: View {
 
         case .accessoryCorner:
             Image(systemName: "radio")
-                .font(.title2)
+                .resizable()
+                .scaledToFit()
+                .padding(4)
                 .widgetAccentable()
                 .widgetLabel {
                     Text("XMWatch")

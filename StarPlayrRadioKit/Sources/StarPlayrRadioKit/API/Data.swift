@@ -21,15 +21,14 @@ public func dataSync(endpoint: String, method: String, DataHandler: @escaping Da
     urlReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     
     let task = URLSession.shared.dataTask(with: urlReq ) { ( data, _, _ ) in
-        
-        guard
-            let d = data
-        else { DataHandler(.none); return
+        defer { semaphore.signal() }
+
+        guard let d = data else {
+            DataHandler(.none)
+            return
         }
-        
+
         DataHandler(d)
-        
-        semaphore.signal()
     }
     
     task.resume()
