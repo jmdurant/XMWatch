@@ -9,9 +9,18 @@ struct SettingsView: View {
     @State private var debugMode = UserDefaults.standard.bool(forKey: "xm_debug_mode")
     @AppStorage("xm_appearance") private var appearance = "system"
 
+    @AppStorage("xm_wifi_stream_rate") private var wifiRate = XMStreamRate.high
+    @AppStorage("xm_cellular_stream_rate") private var cellularRate = XMStreamRate.standard
+
     var body: some View {
         Form {
             Section("Playback") {
+                Picker("Wi-Fi Quality", selection: $wifiRate) {
+                    ForEach(XMStreamRate.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Cellular Quality", selection: $cellularRate) {
+                    ForEach(XMStreamRate.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
                 Toggle("Resume Last Channel", isOn: $resumeLastChannel)
                     .onChange(of: resumeLastChannel) { _, newValue in
                         UserDefaults.standard.set(newValue, forKey: "xm_resume_last_channel")
