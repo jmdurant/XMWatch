@@ -101,6 +101,13 @@ struct RadioSettingsView: View {
         let appearance = model.appearance
         Form {
             Section("Playback") {
+                Picker("Wi-Fi Quality", selection: $model.wifiRate) {
+                    ForEach(RadioBitrate.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Cellular Quality", selection: $model.cellularRate) {
+                    ForEach(RadioBitrate.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Text("Applies when tuning or reconnecting.").font(.caption)
                 Toggle("Resume Last Channel", isOn: Binding(get: { resume }, set: { model.resumeLastChannel = $0 }))
                 Text("Automatically play your last channel when XMWatch opens.").font(.caption)
                 #if os(Android)

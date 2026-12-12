@@ -15,6 +15,15 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @UnstableApi
 class RadioNativeTest {
+    @Test fun sourceFormatOnlyReportsKnownDecoderFields() {
+        val builder = androidx.media3.common.Format.Builder()
+        assertEquals("", RadioEngine.describeSource(null))
+        assertEquals("", RadioEngine.describeSource(builder.build()))
+        builder.setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC).setSampleRate(44100)
+        assertEquals("AAC · 44.1 kHz", RadioEngine.describeSource(builder.setPeakBitrate(300000).build()))
+        assertEquals("AAC · 44.1 kHz · 256 kbps", RadioEngine.describeSource(builder.setAverageBitrate(256000).build()))
+    }
+
     @Test fun failedSessionCommitRestoresPreviousCredentials() {
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=base.getSharedPreferences("test-owned-failed-session",Context.MODE_PRIVATE)

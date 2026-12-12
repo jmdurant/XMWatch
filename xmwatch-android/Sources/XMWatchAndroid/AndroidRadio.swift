@@ -3,6 +3,7 @@ import Foundation
 
 public final class AndroidRadio {
     public static let shared = AndroidRadio()
+    public var isCellular: Bool { StreamingNetwork.isCellular(ProcessInfo.processInfo.androidContext) }
     private let context = ProcessInfo.processInfo.androidContext
     private var engine: RadioEngine { RadioEngine.get(context) }
     public var revision: Int64 { engine.revision }

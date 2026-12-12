@@ -18,6 +18,6 @@ mkdir -p "$repo/build/android/evidence"
 "$adb" -s "$serial" install -r "$apk"
 "$adb" -s "$serial" install -r "$test_apk"
 log="$repo/build/android/evidence/native-tests.log"
-"$adb" -s "$serial" shell am instrument -w -e class xmwatch.android.RadioRegionSessionTest,xmwatch.android.RadioNativeTest,xmwatch.android.ControllerAccessPolicyTest,xmwatch.android.MediaLibraryCatalogTest,xmwatch.android.ControllerArtworkTest \
+"$adb" -s "$serial" shell am instrument -w -e class xmwatch.android.RadioRegionSessionTest,xmwatch.android.RadioNativeTest,xmwatch.android.RadioEncryptedPlaybackTest,xmwatch.android.ControllerAccessPolicyTest,xmwatch.android.MediaLibraryCatalogTest,xmwatch.android.ControllerArtworkTest \
     com.doctordurant.xmwatch.android.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$log"
 grep -Eq 'OK \([1-9][0-9]* tests?\)' "$log" || { echo 'Native instrumentation did not pass.' >&2; exit 1; }

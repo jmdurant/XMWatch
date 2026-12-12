@@ -281,3 +281,19 @@ private final class RadioCookieProtocol: URLProtocol, @unchecked Sendable {
         ], region: .us)
     }
 }
+
+@Test func controllerVoiceSelectionPrefersExactStations() {
+    let lineup = [
+        RadioChannel(id: "a", number: "142", name: "Hits Extra", category: "Pop", artworkURL: nil),
+        RadioChannel(id: "b", number: "42", name: "Hits", category: "Pop", artworkURL: nil)
+    ]
+    func ids(_ query: String) -> [String] {
+        RadioChannel.controllerMatches(query, channels: lineup) { _ in true }.map(\.id)
+    }
+    #expect(ids("42") == ["b"])
+    #expect(ids(" CHANNEL  42 ") == ["b"])
+    #expect(ids("Ch. 2").isEmpty)
+    #expect(ids("2").isEmpty)
+    #expect(ids("HÍTS") == ["b", "a"])
+    #expect(ids("Pop") == ["a", "b"])
+}

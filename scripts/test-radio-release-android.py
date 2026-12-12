@@ -17,6 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--serial', required=True)
 parser.add_argument('--apk', required=True, type=Path)
 parser.add_argument('--output', required=True, type=Path)
+parser.add_argument('--reconnect', action='store_true', help='Exercise a temporary XMWatch-only network outage on CadenceCarLibrary')
 args = parser.parse_args()
 if not re.fullmatch('emulator-[0-9]+', args.serial): parser.error('Select the test emulator explicitly.')
 repo = Path(__file__).resolve().parents[1]
@@ -116,6 +117,38 @@ def dispatch(command):
     if not button or pkg not in button.group(1): raise RuntimeError('XMWatch does not own the media-button session.')
     run('shell','cmd','media_session','dispatch',command)
 
+def verify_reconnect():
+    assert run('emu','avd','name').splitlines()[0].strip() == 'CadenceCarLibrary'
+    def network(*args):
+        return run('shell','cmd','connectivity',*args).strip()
+    original = network('get-chain3-enabled')
+    assert original in ('chain:enabled','chain:disabled')
+    assert network('get-package-networking-enabled',pkg) == pkg+':allow'
+    next_button = labeled('Next Channel')
+    if next_button is None: raise RuntimeError('Next Channel is missing before outage.')
+    try:
+        network('set-package-networking-enabled','false',pkg)
+        network('set-chain3-enabled','true')
+        assert network('get-package-networking-enabled',pkg) == pkg+':deny'
+        tap(next_button)
+        wait_for(lambda: any(n.get('text','').startswith('Channel 3 ·') for n in hierarchy()[1]))
+        time.sleep(6)
+        if frames(): raise RuntimeError('Could not establish a silent outage.')
+    finally:
+        try:
+            network('set-package-networking-enabled','true',pkg)
+        finally:
+            network('set-chain3-enabled','true' if original=='chain:enabled' else 'false')
+        assert network('get-package-networking-enabled',pkg) == pkg+':allow'
+        assert network('get-chain3-enabled') == original
+    # No Play command here. The outstanding tune must recover by itself.
+    verify_channel(3)
+    print('PASS: channel 3 recovered after network restoration', flush=True)
+    previous_button = labeled('Previous Channel')
+    if previous_button is None: raise RuntimeError('Previous Channel is missing after recovery.')
+    tap(previous_button)
+    verify_channel(2)
+
 success=False
 try:
     env=dict(os.environ,ANDROID_HOME=str(sdk))
@@ -144,6 +177,7 @@ try:
     if previous_button is None: raise RuntimeError('Previous Channel is missing.')
     tap(previous_button)
     verify_channel(2)
+    if args.reconnect: verify_reconnect()
     channels=labeled('Channels')
     if channels is None: raise RuntimeError('Channels tab is missing.')
     tap(channels)
@@ -177,7 +211,7 @@ try:
     result={'static':static,'savedSessionRestored':True,'metadataPublished':True,
         'backgroundFrames':(after['frames']-before['frames'])%(2**32),'foregroundService':foreground,
         'systemPauseResume':True,'uiNextPreviousDecoded':True,'systemNextPreviousDecoded':True,'actualNotificationOpenedNowPlaying':True,
-        'testRuntimeInjected':False,'playbackLeftPaused':True}
+        'networkOutageRecovered':args.reconnect,'testRuntimeInjected':False,'playbackLeftPaused':True}
     (args.output/'verification.json').write_text(json.dumps(result,indent=2)+'\n')
     success=True
     print(json.dumps(result,indent=2))

@@ -51,7 +51,7 @@ import XMRadioCore
         try channels.map { try store(Node(kind: "channel", title: $0.name, channel: $0)) }
     }
     private func matches(_ query: String, channels: [RadioChannel]) -> [RadioChannel] {
-        channels.filter { ViewModel.shared.matchesChannel($0, query: query) }
+        RadioChannel.controllerMatches(query, channels: channels) { ViewModel.shared.matchesChannel($0, query: query) }
     }
     func browse(_ request: String) async -> String {
         do {

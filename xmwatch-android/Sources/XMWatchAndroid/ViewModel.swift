@@ -24,6 +24,13 @@ import XMRadioCore
     private(set) var automationMessage: String?
     private var automationRequestID = UUID()
     private var automationTask: Task<Void, Never>?
+    var wifiRate = RadioBitrate.preferred(cellular: false, defaults: .standard) {
+        didSet { UserDefaults.standard.set(wifiRate.rawValue, forKey: "xm_wifi_stream_rate") }
+    }
+    var cellularRate = RadioBitrate.preferred(cellular: true, defaults: .standard) {
+        didSet { UserDefaults.standard.set(cellularRate.rawValue, forKey: "xm_cellular_stream_rate") }
+    }
+    private var activeRate: RadioBitrate = .high
     var resumeLastChannel = false {
         didSet { UserDefaults.standard.set(resumeLastChannel, forKey: "xm.android.resumeLastChannel") }
     }
@@ -32,14 +39,16 @@ import XMRadioCore
     private(set) var isBuffering = false
     private(set) var playbackError: String?
     private(set) var renderedBuffers = 0
+    private(set) var sourceFormat = ""
     private(set) var userWantsPlayback = false
     private(set) var nowPlayingTitle: String?
     private(set) var nowPlayingArtist: String?
     private(set) var nowPlayingArtwork: URL?
     private var maintenanceTask: Task<Void, Never>?
     private var metadataTask: Task<Void, Never>?
-    private var recoveryAttempts = 0
-    private var nextRetry = Date.distantPast
+    private var recovery = RadioRecovery()
+    private var renewalFailures = 0
+    private var nextRenewal = Date.distantPast
     private var needsRecovery = false
     private var tuneTask: Task<Void, Never>?
     private var tuneID = UUID()
@@ -301,6 +310,8 @@ import XMRadioCore
                let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 isPlaying = snapshot["playing"] as? Bool ?? false
                 isBuffering = snapshot["buffering"] as? Bool ?? false
+                let format = snapshot["sourceFormat"] as? String ?? ""
+                if sourceFormat != format { sourceFormat = format }
                 renderedBuffers = snapshot["renderedBuffers"] as? Int ?? 0
                 let failure = snapshot["error"] as? String ?? ""
                 if !failure.isEmpty && userWantsPlayback { playbackError = failure }
@@ -480,6 +491,13 @@ import XMRadioCore
         #endif
     }
 
+    private var preferredRate: RadioBitrate {
+        #if os(Android)
+        if AndroidRadio.shared.isCellular { return cellularRate }
+        #endif
+        return wifiRate
+    }
+
     func play(_ channel: RadioChannel, showPlayer: Bool = true, recovering: Bool = false, controllerToken: String? = nil) {
         if !recovering { automationRequestID = UUID() }
         guard let service = client else { return }
@@ -490,11 +508,13 @@ import XMRadioCore
         #endif
         tuneTask?.cancel(); maintenanceTask?.cancel(); metadataTask?.cancel()
         userWantsPlayback = true
-        if !recovering { recoveryAttempts = 0; nextRetry = .distantPast; needsRecovery = false }
+        if !recovering { recovery.reset(); needsRecovery = false }
         let id = UUID(); tuneID = id
+        let rate = preferredRate
         if currentChannel?.id != channel.id {
             nowPlayingTitle = nil; nowPlayingArtist = nil; nowPlayingArtwork = nil
         }
+        sourceFormat = ""
         currentChannel = channel
         if showPlayer { selectedTab = "player" }
         playbackError = nil
@@ -509,7 +529,7 @@ import XMRadioCore
         isBuffering = true
         tuneTask = Task {
             do {
-                let plan = try await service.playbackPlan(channelID: channel.id)
+                let plan = try await service.playbackPlan(channelID: channel.id, bitrate: rate)
                 guard !Task.isCancelled, tuneID == id else { return }
                 #if os(Android)
                 guard AndroidRadio.shared.revision == revision else { isBuffering = false; return }
@@ -521,10 +541,16 @@ import XMRadioCore
                 }
                 if let controllerToken { AndroidRadio.shared.completeControllerPreparation(controllerToken, true) }
                 #endif
+                activeRate = rate
+                renewalFailures = 0; nextRenewal = .distantPast
                 lastRefresh = Date(); needsRecovery = false; playbackError = nil
                 UserDefaults.standard.set(channel.id, forKey: "xm.android.lastChannel")
                 await persistSession(service)
                 #if os(Android)
+                // Session persistence can yield to Pause or another tune. A stale
+                // completion must never cancel the newer channel's maintenance.
+                guard !Task.isCancelled, userWantsPlayback, tuneID == id,
+                      AndroidRadio.shared.revision == revision else { return }
                 startMaintenance(channel: channel, id: id, revision: revision)
                 #endif
             } catch {
@@ -544,7 +570,6 @@ import XMRadioCore
                     #endif
                 } else {
                     needsRecovery = true
-                    if nextRetry < Date() { nextRetry = Date().addingTimeInterval(2) }
                     #if os(Android)
                     if AndroidRadio.shared.begin() {
                         startMaintenance(channel: channel, id: id, revision: AndroidRadio.shared.revision)
@@ -579,7 +604,7 @@ import XMRadioCore
             userWantsPlayback = true
             #if os(Android)
             let state = nativeSnapshot()?["state"] as? Int ?? 1
-            if state == 1 || state == 4 || Date().timeIntervalSince(lastRefresh) >= 480 {
+            if state == 1 || state == 4 || preferredRate != activeRate || Date().timeIntervalSince(lastRefresh) >= 480 {
                 play(channel, showPlayer: false)
                 return
             }
@@ -617,7 +642,7 @@ import XMRadioCore
             }
         }
         maintenanceTask = Task {
-            var lastOutput = -1
+            var lastOutput = nativeSnapshot()?["renderedBuffers"] as? Int ?? 0
             var lastProgress = Date()
             while !Task.isCancelled, userWantsPlayback, tuneID == id, AndroidRadio.shared.revision == revision {
                 let snapshot = nativeSnapshot()
@@ -627,27 +652,36 @@ import XMRadioCore
                 let playerState = snapshot?["state"] as? Int ?? 1
                 let failure = snapshot?["error"] as? String ?? ""
                 isPlaying = playing; isBuffering = buffering
-                if output != lastOutput && playing {
-                    lastProgress = Date(); recoveryAttempts = 0
+                if output > lastOutput && playing {
+                    lastProgress = Date()
+                    if recovery.attempts > 0 { recovery.reset() }
                 }
                 lastOutput = output
                 let stalled = (buffering && Date().timeIntervalSince(lastProgress) > 30)
                     || (!playing && !buffering && (playerState == 1 || playerState == 4) && Date().timeIntervalSince(lastProgress) > 5)
                 if needsRecovery || !failure.isEmpty || stalled {
-                    if Date() >= nextRetry {
-                        recoveryAttempts += 1
-                        nextRetry = Date().addingTimeInterval(min(30, pow(2, Double(min(recoveryAttempts, 5)))))
-                        logger.info("XMRadio reconnect attempt=\(recoveryAttempts)")
-                        play(channel, showPlayer: false, recovering: true)
+                    guard let delay = recovery.nextDelay() else {
+                        cancelPlaybackIntent()
+                        AndroidRadio.shared.stop()
+                        playbackError = "Unable to reconnect. Tap Play to try again."
                         return
                     }
-                } else if Date().timeIntervalSince(lastRefresh) >= 480 && Date() >= nextRetry {
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard !Task.isCancelled, userWantsPlayback, tuneID == id,
+                          AndroidRadio.shared.revision == revision else { return }
+                    // A slow buffer may have recovered while we were waiting.
+                    if !needsRecovery, let updated = nativeSnapshot(), updated["playing"] as? Bool == true,
+                       (updated["renderedBuffers"] as? Int ?? 0) > output { continue }
+                    logger.info("XMRadio reconnect attempt=\(recovery.attempts)")
+                    play(channel, showPlayer: false, recovering: true)
+                    return
+                } else if Date().timeIntervalSince(lastRefresh) >= 480 && Date() >= nextRenewal {
                     do {
-                        let plan = try await service.playbackPlan(channelID: channel.id)
+                        let plan = try await service.playbackPlan(channelID: channel.id, bitrate: activeRate)
                         guard !Task.isCancelled, userWantsPlayback, tuneID == id, AndroidRadio.shared.revision == revision else { return }
                         let json = String(decoding: try JSONEncoder().encode(plan), as: UTF8.self)
                         if AndroidRadio.shared.renew(json, revision: revision) {
-                            lastRefresh = Date(); recoveryAttempts = 0
+                            lastRefresh = Date(); renewalFailures = 0; nextRenewal = .distantPast
                             await persistSession(service)
                         } else { needsRecovery = true }
                     } catch {
@@ -656,8 +690,8 @@ import XMRadioCore
                             showError(error); playbackError = errorMessage
                             cancelPlaybackIntent(); AndroidRadio.shared.stop(); return
                         }
-                        recoveryAttempts += 1
-                        nextRetry = Date().addingTimeInterval(min(30, pow(2, Double(min(recoveryAttempts, 5)))))
+                        renewalFailures += 1
+                        nextRenewal = Date().addingTimeInterval(Double(RadioRecovery.delay(attempt: renewalFailures)))
                     }
                 }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -675,7 +709,8 @@ import XMRadioCore
         #if os(Android)
         if userWantsPlayback {
             cancelPlaybackIntent()
-            AndroidRadio.shared.pause()        } else if let channel = currentChannel { play(channel) }
+            AndroidRadio.shared.pause()
+        } else if let channel = currentChannel { play(channel) }
         #endif
     }
 

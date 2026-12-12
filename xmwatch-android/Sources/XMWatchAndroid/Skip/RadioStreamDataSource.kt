@@ -41,6 +41,10 @@ class RadioStreamPlan(json: String) {
     @Synchronized fun renew(json: String) {
         val updated = RadioStreamPlan(json)
         require(updated.channelID == channelID)
+        // Renewal can rotate the CDN and credentials. A different rendition
+        // requires a fresh Media3 source so queued segments keep the right key.
+        require(Uri.parse(updated.segments).lastPathSegment == Uri.parse(segments).lastPathSegment)
+        require(Uri.parse(updated.playlist).lastPathSegment == Uri.parse(playlist).lastPathSegment)
         if (!key.contentEquals(updated.key)) {
             keyGeneration++
             keys[keyGeneration] = updated.key.clone()
@@ -73,21 +77,23 @@ class RadioStreamPlan(json: String) {
 }
 
 @UnstableApi
-class RadioStreamDataSource(private val plan: RadioStreamPlan) : DataSource {
+class RadioStreamDataSource(
+    private val plan: RadioStreamPlan,
+    private val upstreamFactory: DataSource.Factory = DefaultHttpDataSource.Factory()
+        .setUserAgent("Mozilla/5.0 XMWatch/Android")
+        .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+) : DataSource {
     private var source: DataSource? = null
     private var address: Uri? = null
     override fun addTransferListener(listener: TransferListener) {}
     override fun getUri(): Uri? = address
     override fun getResponseHeaders(): Map<String, List<String>> = emptyMap()
-    private fun http(): HttpDataSource = DefaultHttpDataSource.Factory()
-        .setUserAgent("Mozilla/5.0 XMWatch/Android")
-        .setConnectTimeoutMs(15000).setReadTimeoutMs(20000).createDataSource()
     override fun open(spec: DataSpec): Long {
         address = spec.uri
         try {
             val bytes: ByteArray? = when (spec.uri.toString()) {
                 plan.publicPlaylist -> {
-                    val upstream = http()
+                    val upstream = upstreamFactory.createDataSource()
                     try {
                         val request = plan.playlistRequest()
                         upstream.open(DataSpec(Uri.parse(request.first)))
@@ -104,7 +110,7 @@ class RadioStreamDataSource(private val plan: RadioStreamPlan) : DataSource {
                 }
                 else -> if (spec.uri.toString().startsWith("${plan.publicRoot}/key/")) plan.keyBytes(spec.uri) else null
             }
-            val delegate = if (bytes != null) ByteArrayDataSource(bytes) else http()
+            val delegate = if (bytes != null) ByteArrayDataSource(bytes) else upstreamFactory.createDataSource()
             source = delegate
             val target = if (bytes != null) spec else spec.buildUpon().setUri(plan.segmentURL(spec.uri)).build()
             return delegate.open(target)

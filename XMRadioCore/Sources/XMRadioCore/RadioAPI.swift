@@ -1,3 +1,4 @@
+import RadioQuality
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -407,5 +408,31 @@ public actor RadioClient {
         } catch let error as RadioAPIError {
             throw RadioRequestFailure(stage: stage, reason: error)
         }
+    }
+}
+
+extension RadioChannel {
+    /// Voice playback takes the first result. Never substitute a substring
+    /// match for a requested station number, even when the lineup lacks it.
+    public static func controllerMatches(_ query: String, channels: [RadioChannel],
+                                         partialMatch: (RadioChannel) -> Bool) -> [RadioChannel] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        guard !text.isEmpty else { return [] }
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        if let last = words.last, last.allSatisfy({ $0.isNumber }),
+           words.count == 1 || (words.count == 2 && ["channel", "ch", "ch."].contains(String(words[0]))) {
+            return channels.filter { $0.number == String(last) }
+        }
+        var exact: [RadioChannel] = []
+        var other: [RadioChannel] = []
+        for channel in channels {
+            if channel.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) == text {
+                exact.append(channel)
+            } else if partialMatch(channel) {
+                other.append(channel)
+            }
+        }
+        return exact + other
     }
 }

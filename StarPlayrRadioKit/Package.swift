@@ -16,11 +16,11 @@ let package = Package(
             targets: ["StarPlayrRadioKit"]
         ),
     ],
-    dependencies: [],
+    dependencies: [.package(path: "../XMRadioCore")],
     targets: [
         .target(
             name: "StarPlayrRadioKit",
-            dependencies: []
+            dependencies: [.product(name: "RadioQuality", package: "XMRadioCore")]
         ),
     ]
 )

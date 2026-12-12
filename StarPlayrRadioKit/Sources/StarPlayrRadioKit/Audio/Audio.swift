@@ -2,13 +2,12 @@
 import Foundation
 
 public func AudioX(data: String, channelId: String, rate: XMStreamRate = .current) -> String {
-    let bitrate = rate.rawValue
     guard
         let hls_prime = hls_sources["Live_Primary_HLS"],
         let hls_second = hls_sources["Live_Secondary_HLS"]
         else { return "" }
             
-    let rootUrl = "/AAC_Data/\(channelId)/HLS_\(channelId)_\(bitrate)_v3/"
+    let rootUrl = rate.segmentDirectory(channelID: channelId)
     let hls: String
         
     usePrime ? (hls = hls_prime) : (hls = hls_second)

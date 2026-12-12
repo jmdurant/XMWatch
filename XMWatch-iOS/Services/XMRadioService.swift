@@ -59,7 +59,7 @@ final class XMRadioService {
 
     private var tokenRefreshTime: Int = 0
     private(set) var metadataPollInterval: TimeInterval = 8
-    private static let maxRecoveryAttempts = 20
+    private static let maxRecoveryAttempts = RadioRecovery.maxAttempts
     private static let maxDebugLogLength = 16_000
 
     init(httpSession: URLSession = .shared, now: @escaping () -> Date = Date.init,
@@ -837,7 +837,7 @@ final class XMRadioService {
     // MARK: - Session Recovery
 
     static func recoveryDelay(attempt: Int) -> Int {
-        min(30, 1 << min(max(attempt, 1), 5))
+        RadioRecovery.delay(attempt: attempt)
     }
 
     private func startRecoveryIfNeeded() {

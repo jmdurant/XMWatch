@@ -9,18 +9,30 @@ to the new client yet. The current Android minimum is API 29 (Android 10).
 
 - `../XMRadioCore`: portable US/Canada requests, explicit cookies, session validation,
   channel parsing, stream configuration and playback plans.
+- Settings → Playback offers Wi-Fi and cellular bitrate choices. The shared
+  `RadioQuality` target defaults to 256 kbps on Wi-Fi and 64 kbps on cellular.
+  Tuning and reconnecting use the current route. Background authorization renewal
+  keeps the active stream's bitrate and segment path consistent. System resume
+  retunes if the preferred bitrate has changed. Stream recovery shares Apple's
+  20-attempt limit and 2, 4, 8, 16, then 30 second delays. Decoded progress
+  resets the retry budget. Credential renewal has its own backoff.
 - Sign-in, channel search, local favorites, automatic navigation to Now Playing,
   channel artwork, previous/next channel, pause and reconnect.
 - Per-channel current song/artist previews from one bulk Discovery request, shared
   phone/controller search by channel, number, category, song and artist, and a mini
   player across browsing/settings with an adaptive Now Playing layout. These
   additions passed debug emulator metadata/search and decoded playback/layout checks.
+- Now Playing displays the source codec, sample rate and average bitrate when
+  reported by Media3. The requested stream rate and Bluetooth output codec are
+  separate from these values.
 - Android Media3 HLS audio and a foreground media service with system controls.
   The source routes AES keys and authorized audio segments privately. System
   media items use opaque `xmwatch://` addresses rather than provider credentials.
 - Android Auto/media-library browsing for all channels, favorites and categories,
   paged channel lists, search/voice selection, local cover art and cold playback
-  resumption. External callers use the same installed-identity policy as Cadence
+  resumption. Controller searches like “42” or “channel 42” require the exact
+  station number. Exact station names precede partial and now-playing matches.
+  External callers use the same installed-identity policy as Cadence
   and Slingshot; channel preparation stays silent until Play.
 - Existing session cookies are encrypted with an Android Keystore AES-GCM key.
   App startup restores and revalidates them before loading channels. Passwords are
@@ -335,8 +347,12 @@ Native routing, AES reads, and encrypted storage checks:
 bash scripts/test-radio-native-android.sh --serial emulator-5560
 ```
 
-This installs matching debug app/test APKs and runs 22 offline instrumentation
+This installs matching debug app/test APKs and runs offline instrumentation
 checks, including controller identity, metadata isolation and bounded artwork.
+The encrypted HLS test feeds Media3 the same silent 48 kHz AAC fixture through
+both the 64k and 256k playlist paths. It rotates keys during a playlist fetch
+and checks decoder output. A separate test rejects bitrate changes during
+renewal while allowing a CDN change. Verifying the bitrate delivered by SiriusXM requires a live subscription.
 The storage fixture uses its own preferences and preserves the real
 account session. Live playback and session-import tests require explicit opt-in
 arguments, so ordinary test runs do not play account media or import credentials.
@@ -788,3 +804,7 @@ Remaining work:
 
 - Canadian-account authentication/playback and physical Android accessories remain unverified.
 - Apple auth view checking does not constitute a full Apple project build or live authentication.
+
+### Playback recovery check
+
+For an isolated emulator with a working radio session, add `--reconnect` to the optimized parity command with `--playback`. This temporarily blocks the radio app’s network access during tuning, restores access and checks for resumed audio without another Play action. Check `networkOutageRecovered` in the playback report and verify state restoration. This exercises the emulator audio path. Bluetooth and USB routing still require hardware.

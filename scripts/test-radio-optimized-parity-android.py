@@ -22,8 +22,10 @@ def main():
     parser.add_argument('--release-apk', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--playback', action='store_true', help='Also run existing optimized live playback regression.')
+    parser.add_argument('--reconnect', action='store_true', help='Include XMWatch-only network loss and automatic recovery with --playback.')
     parser.add_argument('--internal', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.reconnect and not args.playback: parser.error('--reconnect requires --playback')
     args.output = args.output.resolve()
     args.release_apk = args.release_apk.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -41,6 +43,7 @@ def main():
                    '--output', str(args.output/'state-restoration.json'), '--', sys.executable, str(Path(__file__).resolve()),
                    '--serial', args.serial, '--release-apk', str(args.release_apk), '--output', str(args.output), '--internal']
         if args.playback: command.append('--playback')
+        if args.reconnect: command.append('--reconnect')
         def interrupted(signum, frame): raise KeyboardInterrupt
         old_term = signal.signal(signal.SIGTERM, interrupted)
         child = subprocess.Popen(command)
@@ -108,7 +111,7 @@ def main():
         release_hash = hashlib.sha256(release.read_bytes()).hexdigest()
         assert adb('shell','sha256sum',current).stdout.split()[0] == release_hash
         if args.playback:
-            subprocess.run([sys.executable,str(REPO/'scripts/test-radio-release-android.py'),'--serial',args.serial,'--apk',str(release),'--output',str(args.output/'playback')],check=True,timeout=360)
+            subprocess.run([sys.executable,str(REPO/'scripts/test-radio-release-android.py'),'--serial',args.serial,'--apk',str(release),'--output',str(args.output/'playback')]+(['--reconnect'] if args.reconnect else []),check=True,timeout=420)
         def tree():
             adb('shell','uiautomator','dump','/sdcard/test-owned-xm-parity.xml')
             return ET.fromstring(adb('exec-out','cat','/sdcard/test-owned-xm-parity.xml').stdout)

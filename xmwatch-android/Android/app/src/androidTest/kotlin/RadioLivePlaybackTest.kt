@@ -150,8 +150,8 @@ class RadioLivePlaybackTest {
                     val plan = field.get(RadioEngine.get(context)) as RadioStreamPlan
                     val values = RadioStreamPlan::class.java.getDeclaredField("values").apply { isAccessible = true }
                     val broken = JSONObject((values.get(plan) as JSONObject).toString())
-                        .put("playlistURL", "https://127.0.0.1:1/unavailable.m3u8")
-                        .put("segmentBaseURL", "https://127.0.0.1:1/")
+                        .put("playlistURL", "https://127.0.0.1:1" + android.net.Uri.parse(plan.playlist).encodedPath)
+                        .put("segmentBaseURL", "https://127.0.0.1:1" + android.net.Uri.parse(plan.segments).encodedPath)
                     plan.renew(broken.toString())
                 }
                 waitFor(90000) { main { RadioEngine.get(context).player.currentMediaItem?.localConfiguration?.uri.toString() } != originalURI &&

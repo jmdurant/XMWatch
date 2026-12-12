@@ -111,11 +111,29 @@ class RadioEngine private constructor(private val context: Context) {
     fun snapshot(): String = JSONObject().put("playing", player.isPlaying).put("wantsPlayback", player.playWhenReady)
         .put("buffering", preparing || player.playbackState == Player.STATE_BUFFERING)
         .put("audibleEpoch", if (player.currentLiveOffset != C.TIME_UNSET && player.currentLiveOffset >= 0) (System.currentTimeMillis() - player.currentLiveOffset) / 1000.0 else 0.0)
+        .put("sourceFormat", if (activePlan != null && player.playbackState == Player.STATE_READY)
+            describeSource(player.audioFormat) else "")
         .put("state", player.playbackState).put("hasSource", player.mediaItemCount > 0)
         .put("revision", revision).put("renewals", renewalCount).put("metadataRevision", metadataRevision)
         .put("position", player.currentPosition / 1000.0).put("error", failure)
         .put("renderedBuffers", player.audioDecoderCounters?.renderedOutputBufferCount ?: 0).toString()
     companion object {
+        // Decoder input only. Never infer a Bluetooth codec from a playlist or a preset.
+        fun describeSource(format: Format?): String {
+            if (format == null) return ""
+            val codec = when (format.sampleMimeType) {
+                MimeTypes.AUDIO_AAC -> "AAC"
+                MimeTypes.AUDIO_OPUS -> "Opus"
+                MimeTypes.AUDIO_MPEG -> "MP3"
+                else -> format.sampleMimeType?.removePrefix("audio/")?.uppercase(java.util.Locale.ROOT)
+            }
+            return listOfNotNull(
+                codec?.takeIf { it.isNotBlank() },
+                format.sampleRate.takeIf { it > 0 }?.let { "${it / 1000.0} kHz" },
+                format.averageBitrate.takeIf { it > 0 }?.let { "${(it + 500) / 1000} kbps" }
+            ).joinToString(" · ")
+        }
+
         const val EXTRA_INTERNAL_TOKEN = "xmwatch.INTERNAL_TOKEN"
         val internalToken: String = java.util.UUID.randomUUID().toString()
         @Volatile

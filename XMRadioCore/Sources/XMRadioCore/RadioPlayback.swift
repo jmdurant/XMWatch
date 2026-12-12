@@ -1,8 +1,9 @@
 import Foundation
 
-public enum RadioBitrate: String, Codable, Sendable {
-    case standard = "64k", high = "256k"
-}
+import RadioQuality
+
+public typealias RadioBitrate = RadioQuality.RadioBitrate
+public typealias RadioRecovery = RadioQuality.RadioRecovery
 
 /// Private transport instructions. Only sanitized channel metadata belongs in a
 /// system media session; this plan includes authentication and key material.
@@ -20,10 +21,7 @@ public struct RadioPlaybackPlan: Codable, Sendable {
         }), primaryRoot.scheme == "https", primaryRoot.host != nil,
             session.key.count == 16, !token.isEmpty else { throw RadioAPIError.malformedResponse }
         let root = primaryRoot.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let filename = "\(channelID)_\(bitrate.rawValue)_medium_v3.m3u8"
-        let source = session.keyURLTemplate.replacingOccurrences(of: "%Live_Primary_HLS%", with: root)
-            .replacingOccurrences(of: "32k", with: bitrate.rawValue)
-            .replacingOccurrences(of: "key/1", with: filename)
+        let source = bitrate.playlistAddress(channelID: channelID, root: root, template: session.keyURLTemplate)
         var suffix = session.consumptionQuery
         if !suffix.hasPrefix("?") { suffix = "?" + suffix.trimmingCharacters(in: CharacterSet(charactersIn: "&")) }
         var tokenQuery = URLComponents()
@@ -31,7 +29,7 @@ public struct RadioPlaybackPlan: Codable, Sendable {
         suffix += (suffix == "?" ? "" : "&") + (tokenQuery.percentEncodedQuery ?? "")
         guard let playlist = URL(string: source + suffix), playlist.scheme == "https",
               playlist.host == primaryRoot.host,
-              let segments = URL(string: root + "/AAC_Data/\(channelID)/HLS_\(channelID)_\(bitrate.rawValue)_v3/") else {
+              let segments = URL(string: root + bitrate.segmentDirectory(channelID: channelID)) else {
             throw RadioAPIError.malformedResponse
         }
         self.playlistURL = playlist

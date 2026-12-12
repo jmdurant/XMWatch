@@ -30,6 +30,10 @@ private func configurationData(settings: Any) throws -> Data {
         channelID: "hits", token: "token+&fixture")
     #expect(plan.playlistURL.path == "/AAC_Data/hits/HLS_hits_256k_v3/hits_256k_medium_v3.m3u8")
     #expect(plan.segmentBaseURL.path == "/AAC_Data/hits/HLS_hits_256k_v3")
+    let cellular = try RadioPlaybackPlan(session: session, primaryRoot: URL(string: "https://radio.example.com/")!,
+        channelID: "hits", token: "fixture", bitrate: .standard)
+    #expect(cellular.playlistURL.path == "/AAC_Data/hits/HLS_hits_64k_v3/hits_64k_medium_v3.m3u8")
+    #expect(cellular.segmentBaseURL.path == "/AAC_Data/hits/HLS_hits_64k_v3")
     let query = URLComponents(url: plan.playlistURL, resolvingAgainstBaseURL: false)?.queryItems
     #expect(query?.first { $0.name == "token" }?.value == "token+&fixture")
     let encoded = try JSONEncoder().encode(plan)
@@ -59,4 +63,41 @@ private func configurationData(settings: Any) throws -> Data {
     let expired = RadioSavedCookie(name: "AUTH", value: "expired", domain: "player.siriusxm.com", path: "/", secure: true,
         expiry: Date(timeIntervalSince1970: 0))
     #expect(try RadioCookieJar(snapshot: [expired], region: .us).count == 0)
+}
+
+@Test func independentNetworkPreferencesSurviveReload() throws {
+    let suite = "radio.quality.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(RadioBitrate.preferred(cellular: false, defaults: defaults) == .high)
+    #expect(RadioBitrate.preferred(cellular: true, defaults: defaults) == .standard)
+    defaults.set("64k", forKey: "xm_wifi_stream_rate")
+    defaults.set("256k", forKey: "xm_cellular_stream_rate")
+    let reloaded = try #require(UserDefaults(suiteName: suite))
+    #expect(RadioBitrate.preferred(cellular: false, defaults: reloaded) == .standard)
+    #expect(RadioBitrate.preferred(cellular: true, defaults: reloaded) == .high)
+    defaults.set("invalid", forKey: "xm_cellular_stream_rate")
+    #expect(RadioBitrate.preferred(cellular: true, defaults: defaults) == .standard)
+}
+
+@Test func tuningPreservesChannelAndCDNWhenChangingRenditions() throws {
+    for rate in RadioBitrate.allCases {
+        let session = RadioSession(key: Data(repeating: 1, count: 16),
+            keyURLTemplate: "%Live_Primary_HLS%/AAC_Data/32khits/HLS_32khits_64k_v3/key/1",
+            consumptionQuery: "?test=1")
+        let plan = try RadioPlaybackPlan(session: session, primaryRoot: URL(string: "https://cdn32k.example.com/")!,
+            channelID: "32khits", token: "test", bitrate: rate)
+        #expect(plan.playlistURL.host == "cdn32k.example.com")
+        #expect(plan.playlistURL.deletingLastPathComponent().path == plan.segmentBaseURL.path)
+        #expect(plan.playlistURL.lastPathComponent == "32khits_\(rate.rawValue)_medium_v3.m3u8")
+    }
+}
+
+@Test func radioRecoveryHasABoundedBudgetAndResetsOnProgress() {
+    var recovery = RadioRecovery()
+    let delays = (1...20).compactMap { _ in recovery.nextDelay() }
+    #expect(delays == [2, 4, 8, 16] + Array(repeating: 30, count: 16))
+    #expect(recovery.nextDelay() == nil)
+    recovery.reset()
+    #expect(recovery.nextDelay() == 2)
 }

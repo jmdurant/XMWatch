@@ -94,6 +94,10 @@ struct RadioPlaybackDetails: View {
             Text("Channel \(channel.number) · \(channel.category)")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if model.isBuffering { ProgressView("Connecting…") }
+            else if !model.sourceFormat.isEmpty {
+                Text("Source · \(model.sourceFormat)").font(.caption)
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             RadioPlaybackControls(model: model)
             if let error = model.playbackError {
                 Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
